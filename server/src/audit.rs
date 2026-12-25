@@ -20,6 +20,7 @@ pub async fn write(db: &PgPool, user: &User, action: &str, about: About<'_>) -> 
 }
 
 /// Obrazovky se samy obnovují, opakované zobrazení téhož se proto zapíše jednou za hodinu.
+/// Po změně převozu v daném dni znovu: kdo měl den otevřený, uviděl nové údaje.
 pub async fn view(db: &PgPool, user: &User, action: &str, about: About<'_>) -> Result<(), sqlx::Error> {
     insert(db, Some(user.id), &user.ip, action, about, true).await
 }
@@ -29,7 +30,8 @@ pub async fn insert(db: &PgPool, user: Option<Uuid>, ip: &str, action: &str, abo
         "insert into audit (user_id, ip, action, detail, transport_id, day)
         select $1, $2, $3, $4, $5, $6::text::date where not $7 or not exists(
           select 1 from audit where at > now() - interval '1 hour' and user_id = $1 and action = $3 and detail = $4
-            and transport_id is not distinct from $5 and day is not distinct from $6::text::date)",
+            and transport_id is not distinct from $5 and day is not distinct from $6::text::date
+            and at > coalesce((select max(c.at) from audit c where c.transport_id is not null and c.day = $6::text::date), '-infinity'))",
     )
     .bind(user)
     .bind(ip)

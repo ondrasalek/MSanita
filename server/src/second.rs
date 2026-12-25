@@ -74,7 +74,11 @@ pub async fn login_totp(role: Role, State(app): State<AppState>, headers: Header
     start_session(&app, role, &user, "full", "heslo a kód").await
 }
 
-pub async fn passkey_start(State(app): State<AppState>) -> Res<Json<Value>> {
+pub async fn passkey_start(State(app): State<AppState>, headers: HeaderMap) -> Res<Json<Value>> {
+    let ip = crate::auth::ip(&headers, &app);
+    if !ip.is_empty() {
+        attempt(&app, format!("passkey:{ip}"), 100)?;
+    }
     let (options, state) = app.webauthn.start_discoverable_authentication().map_err(webauthn_error)?;
     let id = app.ceremonies.lock().unwrap().put(Ceremony::Login(state))?;
     Ok(Json(json!({ "id": id, "options": options.public_key })))

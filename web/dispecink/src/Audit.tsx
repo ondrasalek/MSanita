@@ -52,7 +52,7 @@ export function AuditPage({ users }: { users: User[] }) {
           {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
         </select>
       </div>
-      <p className="text-dim">Opakované zobrazení téhož dne se zapisuje jednou za hodinu. Historii jednoho pacienta najdete v detailu převozu.</p>
+      <p className="text-dim">Opakované zobrazení téhož dne se zapisuje jednou za hodinu a po každé změně převozu. Historii jednoho pacienta najdete v detailu převozu.</p>
       <div className="card"><AuditList query={`day=${day}${user && `&user=${user}`}`} /></div>
     </div>
   );

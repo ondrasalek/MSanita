@@ -324,7 +324,7 @@ pub async fn save_user(Dispatcher(me): Dispatcher, State(app): State<AppState>, 
             .bind(&hash)
             .execute(&mut *tx)
             .await?;
-        // Nové heslo nebo vypnutí účtu odhlásí všechna zařízení (ztracený tablet).
+        // Nové heslo nebo vypnutí účtu odhlásí všechna zařízení. Přístupové klíče ruší až `reset_second`.
         if hash.is_some() || !u.active {
             auth::revoke_all(&mut tx, id).await?;
         }

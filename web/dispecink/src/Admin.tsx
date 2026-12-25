@@ -115,6 +115,7 @@ function UserForm({ item, data, onClose, onSaved }: FormProps<User>) {
           <h3 className="text-lg font-bold">Zařízení a ověření</h3>
           <p>Přihlášená zařízení: <strong>{item.devices}</strong>{item.last_seen_at && item.devices ? `, naposledy aktivní ${ago(item.last_seen_at)}` : ''}<br />Druhé ověření: <strong>{factors || 'nenastavené'}</strong></p>
           {item.role === 'ridic' && <p className="text-sm text-dim">Odhlášené zařízení smaže údaje o pacientech, jakmile se připojí k internetu.</p>}
+          <p className="text-sm text-dim">Ztracené zařízení: vypněte účet, nebo nastavte nové heslo a zrušte druhé ověření. Samotné odhlášení nestačí, uložený přístupový klíč by ho znovu přihlásil.</p>
           <ErrorBox text={act.error} />
           <div className="flex flex-wrap gap-2">
             <button className="btn-plain" disabled={act.busy || !item.devices} onClick={() => act.submit('logout')}>{asked === 'logout' ? 'Opravdu odhlásit?' : 'Odhlásit všechna zařízení'}</button>

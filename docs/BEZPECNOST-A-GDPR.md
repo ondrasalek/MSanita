@@ -16,7 +16,7 @@ Provozovatel je správcem údajů a před ostrým provozem musí splnit body ozn
 | Vstupy | SQL jen s parametry, omezení i v databázi, tělo požadavku do 2 MB |
 | Prohlížeč | Content-Security-Policy bez cizích zdrojů, HSTS, zákaz vložení do rámu |
 | Volání ven | Server volá jen známé push služby (ochrana proti SSRF). Žádná analytika, mapa i písma jsou z vlastního serveru |
-| Ztracené zařízení | Dispečink odhlásí řidiče na dálku. Zařízení po připojení k internetu smaže údaje o pacientech |
+| Ztracené zařízení | Vypnout účet, nebo nastavit nové heslo a zrušit druhé ověření (samotné odhlášení nestačí, uložený klíč by zařízení znovu přihlásil). Zařízení po připojení k internetu smaže údaje o pacientech |
 
 ## Co revize našla a co je opravené
 
@@ -30,7 +30,7 @@ Provozovatel je správcem údajů a před ostrým provozem musí splnit body ozn
 ## Známá rizika
 
 - **Data v zařízení řidiče nejsou šifrovaná aplikací.** Zařízení musí mít zámek a šifrování systému. Odhlášení na dálku se projeví, až když se zařízení připojí a aplikace je otevřená. Neodeslané záznamy jízd (čas, místo, tachometr) v něm zůstanou do přihlášení téhož řidiče.
-- Protokol zaznamenává zobrazení celého dne, ne pohled na konkrétní řádek. Opakované zobrazení téhož zapisuje jednou za hodinu. Kdo má přístup k databázi, může ho změnit.
+- Protokol zaznamenává zobrazení celého dne, ne pohled na konkrétní řádek. Opakované zobrazení téhož zapisuje jednou za hodinu a po každé změně převozu v tom dni. Kdo má přístup k databázi, může ho změnit.
 - Klíče pro jednorázové kódy jsou v databázi nešifrované, zálohy proto musí být šifrované.
 - **Každý dispečer je i správce** (zakládá účty, mění hesla, ruší druhé ověření ostatním).
 - Kdo zná přihlašovací jméno, může účet opakovaně na 15 minut zablokovat přihlášení heslem. Přístupový klíč funguje dál.

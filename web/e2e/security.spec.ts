@@ -34,6 +34,8 @@ test('dispečer si nastaví kódy, každý platí jednou a heslo samo nestačí'
   // Nedokončené přihlášení neotevře data.
   expect((await page.request.get(`${server.url}/api/dispecink/overview`)).status()).toBe(401);
   await page.getByRole('button', { name: /Kód z aplikace/ }).click();
+  // Obrázek musí projít i přes CSP.
+  await expect.poll(() => page.getByAltText('Kód QR pro ověřovací aplikaci').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   secret = await page.getByTestId('secret').innerText();
   const used = code(secret);
   await page.getByLabel('Kód z aplikace').fill(used);
@@ -105,6 +107,25 @@ test('řidič s přístupovým klíčem, odhlášení na dálku a protokol', asy
   await desk.getByRole('button', { name: 'Kdo převoz viděl a měnil' }).click();
   await expect(log.filter({ hasText: 'Převoz v zařízení řidiče' }).first()).toContainText('Jan Novotný');
   await expect(log.filter({ hasText: 'Zobrazení převozů dne' }).first()).toBeVisible();
+});
+
+test('kdo má den otevřený, je v historii i u převozu založeného později', async ({ browser }) => {
+  const { request } = await browser.newContext({ storageState: `${server.maps}/desk.json` });
+  const api = `${server.url}/api/dispecink`;
+  const day = server.sql("select (now() at time zone 'Europe/Prague')::date::text");
+  const views = () => server.sql(`select count(*) from audit where action = 'Zobrazení převozů dne' and day = '${day}'`);
+  await request.get(`${api}/day?day=${day}`);
+  const before = views();
+  await request.get(`${api}/day?day=${day}`);
+  expect(views()).toBe(before);
+  const { transports } = await (await request.get(`${api}/day?day=${day}`)).json();
+  const created = await request.post(`${api}/transports`, { data: { ...transports[0], patient: 'p. Pozdní', driver_id: null } });
+  expect(created.ok(), await created.text()).toBe(true);
+  await request.get(`${api}/day?day=${day}`);
+  const id = server.sql("select id from transports where patient = 'p. Pozdní'");
+  const history = await (await request.get(`${api}/audit?transport=${id}`)).json();
+  // Zobrazení může být víc, samo se obnovuje i okno z předchozího testu.
+  expect([...new Set(history.map((r: { action: string }) => r.action))]).toEqual(['Zobrazení protokolu', 'Zobrazení převozů dne', 'Založení převozu']);
 });
 
 test('hádání kódu se zablokuje', async ({ playwright }) => {

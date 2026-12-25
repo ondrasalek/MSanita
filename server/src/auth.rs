@@ -15,7 +15,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::{net::IpAddr, time::{Duration, Instant}};
 use uuid::Uuid;
 
 /// Řidič a dispečink mají oddělené cookie (podle cesty), aby obě aplikace šly otevřít v jednom prohlížeči.
@@ -72,9 +72,31 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// Adresu klienta doplňuje proxy jako poslední položku, předchozí si mohl klient vymyslet.
+/// Hlavičce od Cloudflare se věří, jen když požadavek opravdu přišel z její sítě.
 pub fn ip(headers: &HeaderMap, app: &App) -> String {
-    let last = headers.get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next());
-    last.filter(|_| app.trust_proxy).and_then(|v| v.trim().parse::<std::net::IpAddr>().ok()).map_or_else(String::new, |ip| ip.to_string())
+    if app.trust_proxy { client_ip(headers).map_or_else(String::new, |ip| ip.to_string()) } else { String::new() }
+}
+
+fn client_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    let proxy: IpAddr = headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()?;
+    let client = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()?.parse().ok());
+    client.filter(|_| is_cloudflare(proxy)).or(Some(proxy))
+}
+
+/// https://www.cloudflare.com/ips/ (seznam z 25. 12. 2026)
+fn is_cloudflare(ip: IpAddr) -> bool {
+    const V4: [([u8; 4], u32); 15] = [
+        ([173, 245, 48, 0], 20), ([103, 21, 244, 0], 22), ([103, 22, 200, 0], 22), ([103, 31, 4, 0], 22), ([141, 101, 64, 0], 18),
+        ([108, 162, 192, 0], 18), ([190, 93, 240, 0], 20), ([188, 114, 96, 0], 20), ([197, 234, 240, 0], 22), ([198, 41, 128, 0], 17),
+        ([162, 158, 0, 0], 15), ([104, 16, 0, 0], 13), ([104, 24, 0, 0], 14), ([172, 64, 0, 0], 13), ([131, 0, 72, 0], 22),
+    ];
+    const V6: [(u32, u32); 7] = [
+        (0x2400_cb00, 32), (0x2606_4700, 32), (0x2803_f800, 32), (0x2405_b500, 32), (0x2405_8100, 32), (0x2a06_98c0, 29), (0x2c0f_f248, 32),
+    ];
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => V4.iter().any(|(net, bits)| (ip.to_bits() ^ u32::from_be_bytes(*net)) >> (32 - bits) == 0),
+        IpAddr::V6(ip) => V6.iter().any(|(net, bits)| ((ip.to_bits() >> 96) as u32 ^ net) >> (32 - bits) == 0),
+    }
 }
 
 impl FromRequestParts<AppState> for Driver {
@@ -227,4 +249,24 @@ fn set_cookie(app: &App, role: Role, token: &str, max_age: i32) -> String {
 
 pub fn hash(password: &str) -> String {
     Argon2::default().hash_password(password.as_bytes()).expect("argon2").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_address_cannot_be_forged() {
+        let ip = |forwarded: &'static str, cloudflare: &'static str| {
+            let headers = HeaderMap::from_iter([
+                (header::HeaderName::from_static("x-forwarded-for"), header::HeaderValue::from_static(forwarded)),
+                (header::HeaderName::from_static("cf-connecting-ip"), header::HeaderValue::from_static(cloudflare)),
+            ]);
+            client_ip(&headers).unwrap().to_string()
+        };
+        assert_eq!(ip("6.6.6.6, 203.0.113.7", "6.6.6.6"), "203.0.113.7"); // přímo na server
+        assert_eq!(ip("172.71.1.2", "203.0.113.7"), "203.0.113.7");
+        assert_eq!(ip("2606:4700:10::1", "2001:db8::1"), "2001:db8::1");
+        assert_eq!(ip("172.72.0.1", "6.6.6.6"), "172.72.0.1"); // těsně za rozsahem
+    }
 }
