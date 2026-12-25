@@ -8,6 +8,7 @@ import '../../shared/style.css';
 import { ago, czDay, hm, pragueDay } from '../../shared/time.ts';
 import type { Ev } from '../../shared/types.ts';
 import { Clock, DayPicker, ErrorBox, Label, LogbookTable, Logo, Modal, useSubmit, Welcome } from '../../shared/ui.tsx';
+import { ring, useAlarm } from '../../shared/alarm.ts';
 import { LoginForm, Security } from '../../shared/security.tsx';
 import { PlaceInput, ReadingDialog, TransportCard } from './actions.tsx';
 import { useTracking } from './gps.ts';
@@ -47,6 +48,7 @@ function Main() {
   const [account, setAccount] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useTracking(v.current?.id, attempt);
+  useAlarm(s.data!.notifications);
   const unread = s.data!.notifications.filter((n) => !n.read_at).length;
 
   return (
@@ -400,6 +402,7 @@ function Notifications({ onClose }: { onClose: () => void }) {
         ))}
         {data!.notifications.length === 0 && <li className="py-3">Zatím žádná oznámení.</li>}
       </ul>
+      <button className="btn-plain mt-4 w-full" onClick={() => ring()}>Vyzkoušet zvuk</button>
     </Modal>
   );
 }

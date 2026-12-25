@@ -111,3 +111,30 @@ test('chybný čas polohy z iPhonu se nepoužije', async ({ browser }) => {
   await expect(() => expect(Number(count("p.at > now() - interval '1 minute'"))).toBeGreaterThan(0)).toPass({ timeout: 15_000 });
   expect(count("p.at < now() - interval '1 day'")).toBe('0');
 });
+
+test('nové oznámení zazvoní, staré po otevření ne', async ({ browser }) => {
+  const [desk, tablet] = await Promise.all([dispatcher(browser, server), driver(browser, server, 'jan')]);
+  await tablet.addInitScript(() => {
+    const create = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function () {
+      document.documentElement.dataset.tones = String(Number(document.documentElement.dataset.tones ?? 0) + (this.state === 'running' ? 1 : 0));
+      return create.call(this);
+    };
+  });
+  const tones = () => tablet.evaluate(() => Number(document.documentElement.dataset.tones ?? 0));
+  const send = async (text: string) => {
+    await desk.getByRole('button', { name: 'Zpráva řidičům' }).click();
+    await desk.getByRole('dialog').getByRole('textbox').fill(text);
+    await desk.getByRole('dialog').getByRole('button', { name: /Odeslat/ }).click();
+    await expect(desk.getByRole('dialog')).toBeHidden();
+  };
+  const bell = tablet.getByTestId('unread');
+  await send('První');
+  await expect(bell).toBeVisible();
+  await tablet.reload();
+  await expect(bell).toBeVisible();
+  await tablet.locator('header').click({ position: { x: 600, y: 5 } }); // první dotyk povolí zvuk
+  expect(await tones()).toBe(0);
+  await send('Druhá');
+  await expect.poll(tones).toBe(6);
+});

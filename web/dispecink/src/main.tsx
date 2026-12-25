@@ -8,6 +8,7 @@ import '../../shared/style.css';
 import { ago, czDay, hm, pragueDay } from '../../shared/time.ts';
 import { details, type MapInfo, type Note, type Place, type Shift, type Transport, type Vehicle } from '../../shared/types.ts';
 import { Clock, DayPicker, ErrorBox, Label, LogbookTable, Logo, Modal, StatusChip, useSubmit, Welcome } from '../../shared/ui.tsx';
+import { ring, useAlarm } from '../../shared/alarm.ts';
 import { LoginForm, Security } from '../../shared/security.tsx';
 import { Admin } from './Admin.tsx';
 import { ArchivePage } from './Archive.tsx';
@@ -97,6 +98,7 @@ function App() {
   const [bell, setBell] = useState(false);
   const [message, setMessage] = useState(false);
   const [security, setSecurity] = useState(false);
+  useAlarm(overview?.notifications);
 
   if (login) {
     return (
@@ -169,6 +171,7 @@ function App() {
             ))}
             {overview.notifications.length === 0 && <li>Zatím žádná oznámení.</li>}
           </ul>
+          <button className="btn-plain mt-4" onClick={() => ring()}>Vyzkoušet zvuk</button>
         </Modal>
       )}
     </div>
