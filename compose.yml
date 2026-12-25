@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: sanita
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-sanita} # výchozí jen pro vývoj, port je pouze na localhost
+      POSTGRES_DB: sanita
+    ports: ["127.0.0.1:5544:5432"]
+    volumes: ["db:/var/lib/postgresql"]
+    restart: unless-stopped
+    healthcheck:
+      test: pg_isready -U sanita
+      interval: 2s
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://sanita:${DB_PASSWORD:-sanita}@db:5432/sanita
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      DEMO_DATA: "1" # ukázkové účty, jen když není ADMIN_PASSWORD
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
+      KEEP_POSITIONS_DAYS: ${KEEP_POSITIONS_DAYS:-}
+      KEEP_PATIENTS_DAYS: ${KEEP_PATIENTS_DAYS:-}
+    ports: ["127.0.0.1:8787:8787"] # ven jen přes HTTPS (Tailscale nebo proxy)
+    volumes: ["./data/map:/map:ro"]
+    restart: unless-stopped
+volumes:
+  db:

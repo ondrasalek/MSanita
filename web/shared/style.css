@@ -1,0 +1,76 @@
+@import '@fontsource-variable/figtree';
+@import 'tailwindcss';
+@source '.';
+
+@theme {
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+  --color-brand: #d81f2a;
+  --color-ink: #0e1b2e;
+  --color-ink-2: #1c2e48;
+  --color-go: #0a7a48;
+  --color-sea: #1557d6;
+  --color-fog: #edf1f6;
+  --color-line: #dbe2ea;
+  --color-dim: #526176;
+  --shadow-card: 0 1px 2px rgb(14 27 46 / 0.06), 0 8px 24px -12px rgb(14 27 46 / 0.18);
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { @apply bg-fog text-ink tabular-nums antialiased; }
+  button:not(:disabled), select, summary { cursor: pointer; }
+  :focus-visible { outline: 3px solid #5b93ff; outline-offset: 2px; }
+  dialog::backdrop { background: rgb(14 27 46 / 0.55); backdrop-filter: blur(3px); }
+}
+
+@utility btn {
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-5 font-semibold transition active:scale-[0.98] disabled:opacity-45 disabled:active:scale-100;
+}
+@utility btn-brand {
+  @apply btn bg-brand text-white hover:bg-[#b9151f];
+}
+@utility btn-plain {
+  @apply btn border border-line bg-white text-ink hover:border-slate-400 hover:bg-slate-50;
+}
+@utility btn-step {
+  @apply btn min-h-16 w-full text-xl text-white shadow-card;
+}
+@utility field {
+  @apply min-h-12 w-full rounded-xl border border-slate-400 bg-white px-3.5 text-ink transition hover:border-slate-500 focus:border-sea;
+}
+@utility card {
+  @apply rounded-3xl bg-white p-5 shadow-card;
+}
+@utility chip {
+  @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold whitespace-nowrap;
+}
+@utility grid-table {
+  @apply w-full border-collapse text-left;
+  th { @apply border-b border-line px-3 py-2.5 text-sm font-semibold text-dim; }
+  td { @apply border-b border-line px-3 py-3; }
+  tbody tr:last-child td { @apply border-b-0; }
+}
+
+.pin { @apply rounded-full border-2 border-white px-3 py-1 font-sans text-sm font-bold whitespace-nowrap text-white shadow-lg; }
+.pin::after { content: ''; @apply absolute top-full left-1/2 h-3 w-1 -translate-x-1/2 rounded-b bg-ink; }
+.pin-me { @apply size-5 rounded-full border-[3px] border-white bg-sea shadow-lg; }
+.pin-me::before {
+  content: '';
+  @apply absolute -inset-3 -z-10 rounded-full bg-sea/30;
+  animation: pulse-ring 2.2s ease-out infinite;
+}
+@keyframes pulse-ring { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+@keyframes sheet-in { from { transform: translateY(2rem); opacity: 0; } }
+dialog[open] { animation: sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { *, ::before { animation: none !important; transition: none !important; } }
+
+.maplibregl-ctrl-group { @apply overflow-hidden rounded-2xl! border-0! shadow-card!; }
+.maplibregl-ctrl-group button { width: 44px !important; height: 44px !important; }
+/* Panel na telefonu překrývá spodek mapy, uvedení autorů musí zůstat vidět. */
+@media (width < 48rem) { .map-under-sheet .maplibregl-ctrl-bottom-right { bottom: 1.75rem; } }
+
+@media print {
+  body { background: white; }
+  .no-print { display: none !important; }
+  .card { box-shadow: none; }
+}

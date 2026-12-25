@@ -1,0 +1,23 @@
+[package]
+name = "msanita-server"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+argon2 = "0.6.0"
+axum = "0.8.9"
+base64 = "0.23.1"
+dotenvy = "0.15.7"
+getrandom = "0.4.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json", "migrate", "macros"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tower-http = { version = "0.7.1", features = ["fs", "compression-gzip"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+web-push = { version = "0.11.0", default-features = false, features = ["hyper-client"] }

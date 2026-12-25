@@ -1,0 +1,9 @@
+.env
+.DS_Store
+/data/
+*.docx
+node_modules/
+target/
+dist/
+test-results/
+playwright-report/
