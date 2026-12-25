@@ -21,7 +21,7 @@ pub async fn snapshot(Driver(me): Driver, State(app): State<AppState>) -> Res<Js
           'transports', (select coalesce(json_agg(
             -- Plán kolegů je jen pro přehled jízd, údaje o cizích pacientech do zařízení nepatří.
             case when t.mine then to_jsonb(t) else to_jsonb(t)
-              || '{\"patient\": \"\", \"phone\": \"\", \"insurer\": \"\", \"note\": \"\", \"failed_note\": null, \"mobility\": null, \"oxygen\": false, \"escorts\": 0}' end order by t.day, t.pickup), '[]')
+              || '{\"patient\": \"\", \"phone\": \"\", \"insurer\": \"\", \"note\": \"\", \"failed_note\": null, \"mobility\": null, \"oxygen\": false, \"escorts\": 0, \"patient_id\": null, \"patient_code\": null}' end order by t.day, t.pickup), '[]')
             from (select f.*, (f.driver_id is not distinct from $1 or f.id in (
                 select e.transport_id from events e join my_shifts s on s.id = e.shift_id where e.transport_id is not null)) as mine
               from transport_full f, d where f.day between d.today - 7 and d.today + 7) t),

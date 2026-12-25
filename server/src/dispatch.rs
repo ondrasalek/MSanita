@@ -55,7 +55,8 @@ pub async fn day(Dispatcher(me): Dispatcher, State(app): State<AppState>, Query(
         "with day_shifts as (select * from shift_full s where (s.started_at at time zone 'Europe/Prague')::date = $1::text::date)
         select json_build_object(
           'shifts', (select coalesce(json_agg(s order by s.started_at), '[]') from day_shifts s),
-          'transports', (select coalesce(json_agg(t order by t.day, t.pickup, t.id), '[]') from transport_full t
+          'transports', (select coalesce(json_agg(to_jsonb(t) || jsonb_build_object('insured_no', coalesce(p.insured_no, '')) order by t.day, t.pickup, t.trip_id, t.id), '[]')
+            from transport_full t left join patients p on p.id = t.patient_id
             where t.day = $1::text::date or t.id in (select e.transport_id from events e join day_shifts s on s.id = e.shift_id)))",
         Some(&q.day),
     )
@@ -97,24 +98,80 @@ async fn log(app: &AppState, me: &auth::User, action: &str, t: &Brief) -> Result
     audit::write(&app.db, me, action, About { transport: Some(t.id), day: Some(&t.day), ..About::default() }).await
 }
 
-pub async fn create_transport(Dispatcher(me): Dispatcher, State(app): State<AppState>, Json(body): Json<Value>) -> Res<StatusCode> {
-    let driver = driver_id(&body)?;
-    check_driver(&app, driver).await?;
-    let t: Brief = sqlx::query_as(
-        "insert into transports (day, pickup, arrive_by, from_name, from_lat, from_lon, to_name, to_lat, to_lon,
-          patient, phone, insurer, mobility, oxygen, escorts, note, driver_id, updated_by)
-        select x.*, $2, $3 from jsonb_to_record($1) as x(day date, pickup time, arrive_by time,
-          from_name text, from_lat float8, from_lon float8, to_name text, to_lat float8, to_lon float8,
-          patient text, phone text, insurer text, mobility text, oxygen bool, escorts int, note text)
-        returning id, driver_id, day::text, to_char(day, 'FMDD. FMMM. ') || to_char(pickup, 'HH24:MI ') || from_name || ' → ' || to_name as label",
-    )
-    .bind(&body)
-    .bind(driver)
-    .bind(me.id)
-    .fetch_one(&app.db)
+/// Založí kartu pacienta, nebo ji srovná s údaji z převozu.
+async fn save_patient(tx: &mut sqlx::PgConnection, body: &Value) -> Result<Uuid, Error> {
+    let text = |key: &str| body[key].as_str().unwrap_or_default().trim().to_owned();
+    let id: Option<Uuid> = match body["patient_id"].as_str() {
+        None => None,
+        Some(s) => Some(s.parse().map_err(|_| Error::Status(StatusCode::BAD_REQUEST, "Neplatný pacient."))?),
+    };
+    let insured_no = text("insured_no").replace([' ', '/'], "");
+    let digits = insured_no.bytes().all(|b| b.is_ascii_digit());
+    if !digits || !matches!(insured_no.len(), 0 | 9 | 10) {
+        return Err(Error::Status(StatusCode::BAD_REQUEST, "Číslo pojištěnce má 9 nebo 10 číslic."));
+    }
+    let taken: bool = sqlx::query_scalar("select exists(select 1 from patients where insured_no = $1 and $1 <> '' and id is distinct from $2)")
+        .bind(&insured_no)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if taken {
+        return Err(Error::Status(StatusCode::CONFLICT, "Pacient s tímto číslem pojištěnce už v evidenci je. Vyhledejte ho podle čísla."));
+    }
+    let saved: Option<Uuid> = sqlx::query_scalar(if id.is_some() {
+        "update patients set name = $2, insured_no = $3, phone = $4, insurer = $5 where id = $1 returning id"
+    } else {
+        "insert into patients (id, name, insured_no, phone, insurer) values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5) returning id"
+    })
+    .bind(id)
+    .bind(text("patient"))
+    .bind(insured_no)
+    .bind(text("phone"))
+    .bind(text("insurer"))
+    .fetch_optional(tx)
     .await?;
-    log(&app, &me, "Založení převozu", &t).await?;
-    notify_driver(&app, driver, "Nový převoz", &t).await?;
+    saved.ok_or(Error::Status(StatusCode::CONFLICT, "Karta pacienta už neexistuje. Založte ho znovu."))
+}
+
+/// Jeden převoz pro každého pacienta. Všichni z jednoho požadavku jedou společně, `trip_id` je přidá k existující cestě.
+pub async fn create_transports(Dispatcher(me): Dispatcher, State(app): State<AppState>, Json(bodies): Json<Vec<Value>>) -> Res<StatusCode> {
+    let Some(first) = bodies.first().filter(|_| bodies.len() <= 10) else {
+        return Err(Error::Status(StatusCode::BAD_REQUEST, "Cesta musí mít 1 až 10 pacientů."));
+    };
+    let driver = driver_id(first)?;
+    check_driver(&app, driver).await?;
+    let mut tx = app.db.begin().await?;
+    let trip: Option<i32> = match first["trip_id"].as_i64() {
+        None => sqlx::query_scalar("select nextval('trip_numbers')::int").fetch_optional(&mut *tx).await?,
+        Some(id) => sqlx::query_scalar("select trip_id from transports where trip_id = $1 limit 1").bind(id as i32).fetch_optional(&mut *tx).await?,
+    };
+    let trip = trip.ok_or(Error::Status(StatusCode::BAD_REQUEST, "Cesta neexistuje."))?;
+    let mut created: Vec<Brief> = vec![];
+    for body in &bodies {
+        let patient = save_patient(&mut tx, body).await?;
+        let t = sqlx::query_as(
+            "insert into transports (day, pickup, arrive_by, from_name, from_lat, from_lon, to_name, to_lat, to_lon,
+              patient, phone, insurer, mobility, oxygen, escorts, note, driver_id, updated_by, trip_id, patient_id)
+            select x.*, y.*, $3, $4, $5, $6 from jsonb_to_record($1) as x(day date, pickup time, arrive_by time,
+              from_name text, from_lat float8, from_lon float8, to_name text, to_lat float8, to_lon float8),
+              jsonb_to_record($2) as y(patient text, phone text, insurer text, mobility text, oxygen bool, escorts int, note text)
+            returning id, driver_id, day::text, to_char(day, 'FMDD. FMMM. ') || to_char(pickup, 'HH24:MI ') || from_name || ' → ' || to_name as label",
+        )
+        .bind(first)
+        .bind(body)
+        .bind(driver)
+        .bind(me.id)
+        .bind(trip)
+        .bind(patient)
+        .fetch_one(&mut *tx)
+        .await?;
+        created.push(t);
+    }
+    tx.commit().await?;
+    for t in &created {
+        log(&app, &me, "Založení převozu", t).await?;
+    }
+    notify_driver(&app, driver, "Nový převoz", &created[0]).await?;
     app.changed(To::Dispatch, "all");
     app.changed(To::Drivers, "all");
     Ok(StatusCode::CREATED)
@@ -153,12 +210,13 @@ pub async fn update_transport(
         }
         check_driver(&app, driver).await?;
     }
+    let patient = save_patient(&mut tx, &body).await?;
     let new: Brief = sqlx::query_as(
         "update transports t set day = x.day, pickup = x.pickup, arrive_by = x.arrive_by,
           from_name = x.from_name, from_lat = x.from_lat, from_lon = x.from_lon, to_name = x.to_name, to_lat = x.to_lat, to_lon = x.to_lon,
           patient = x.patient, phone = x.phone, insurer = x.insurer, mobility = x.mobility, oxygen = x.oxygen, escorts = x.escorts, note = x.note,
           prev_drivers = case when t.driver_id is distinct from $3 and t.driver_id is not null then array_append(prev_drivers, t.driver_id) else prev_drivers end,
-          driver_id = $3, updated_by = $4, updated_at = now(), version = version + 1
+          driver_id = $3, updated_by = $4, updated_at = now(), version = version + 1, patient_id = $5
         from jsonb_to_record($2) as x(day date, pickup time, arrive_by time,
           from_name text, from_lat float8, from_lon float8, to_name text, to_lat float8, to_lon float8,
           patient text, phone text, insurer text, mobility text, oxygen bool, escorts int, note text)
@@ -169,9 +227,28 @@ pub async fn update_transport(
     .bind(&body)
     .bind(driver)
     .bind(me.id)
+    .bind(patient)
     .fetch_one(&mut *tx)
     .await?;
+    // Čas, místa a řidič jsou společné celé cestě. Kdo už jede nebo dojel, tomu se plán nemění.
+    let mates: Vec<Brief> = sqlx::query_as(
+        "update transports t set day = n.day, pickup = n.pickup, arrive_by = n.arrive_by,
+          from_name = n.from_name, from_lat = n.from_lat, from_lon = n.from_lon, to_name = n.to_name, to_lat = n.to_lat, to_lon = n.to_lon,
+          prev_drivers = case when t.driver_id is distinct from n.driver_id and t.driver_id is not null then array_append(t.prev_drivers, t.driver_id) else t.prev_drivers end,
+          driver_id = n.driver_id, updated_by = n.updated_by, updated_at = now(), version = t.version + 1
+        from transports n where n.id = $1 and t.trip_id = n.trip_id and t.id <> n.id and t.cancelled_at is null
+          and (select status not in ('onboard', 'done') from transport_full where id = t.id)
+          and (t.day, t.pickup, t.arrive_by, t.from_name, t.from_lat, t.from_lon, t.to_name, t.to_lat, t.to_lon, t.driver_id)
+            is distinct from (n.day, n.pickup, n.arrive_by, n.from_name, n.from_lat, n.from_lon, n.to_name, n.to_lat, n.to_lon, n.driver_id)
+        returning t.id, t.driver_id, t.day::text, '' as label",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
+    for t in &mates {
+        log(&app, &me, "Změna společné cesty", t).await?;
+    }
     log(&app, &me, if reassigned { "Změna převozu a řidiče" } else { "Změna převozu" }, &new).await?;
     if reassigned {
         notify_driver(&app, old.driver_id, "Převoz odebrán", &old).await?;

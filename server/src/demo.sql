@@ -24,3 +24,6 @@ from (values
   ('14:00', '14:45', 'Nemocnice Kroměříž', 'KNTB Zlín', 'pí Dvořáková', '+420 700 000 004', '111', 'sedici', false, 0, 'Překlad na interní oddělení', null)
 ) as x(pickup, arrive, from_name, to_name, patient, phone, insurer, mobility, oxygen, escorts, note, driver)
 join places f on f.name = x.from_name join places t on t.name = x.to_name;
+
+insert into patients (id, name, phone, insurer) select id, patient, phone, insurer from transports;
+update transports set patient_id = id;

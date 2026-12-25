@@ -1,4 +1,4 @@
-import { Ambulance, Bell, BookOpenText, CheckCheck, LayoutDashboard, LockKeyhole, LogOut, Map as MapIcon, Plus, Printer, Route, ScrollText, Send, Settings2, Table2, UserRoundX } from 'lucide-react';
+import { Ambulance, Archive, Bell, BookOpenText, CheckCheck, LayoutDashboard, LockKeyhole, LogOut, Map as MapIcon, Plus, Printer, Route, ScrollText, Send, Settings2, Table2, UserRoundX } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, client } from '../../shared/api.ts';
@@ -10,6 +10,7 @@ import { details, type MapInfo, type Note, type Place, type Shift, type Transpor
 import { Clock, DayPicker, ErrorBox, Label, LogbookTable, Logo, Modal, StatusChip, useSubmit, Welcome } from '../../shared/ui.tsx';
 import { LoginForm, Security } from '../../shared/security.tsx';
 import { Admin } from './Admin.tsx';
+import { ArchivePage } from './Archive.tsx';
 import { AuditPage } from './Audit.tsx';
 import { TransportForm } from './TransportForm.tsx';
 
@@ -83,7 +84,7 @@ function useData(day: string) {
   return { overview, days, login, online, load };
 }
 
-const PAGES = { overview: ['Přehled', LayoutDashboard], transports: ['Převozy', Route], logbook: ['Kniha jízd', BookOpenText], admin: ['Správa', Settings2], audit: ['Protokol', ScrollText] } as const;
+const PAGES = { overview: ['Přehled', LayoutDashboard], transports: ['Převozy', Route], logbook: ['Kniha jízd', BookOpenText], archive: ['Archiv', Archive], admin: ['Správa', Settings2], audit: ['Protokol', ScrollText] } as const;
 type Page = keyof typeof PAGES;
 
 function App() {
@@ -146,6 +147,7 @@ function App() {
           </div>
         )}
         {page === 'logbook' && <LogbookPage day={day} setDay={setDay} data={shown} />}
+        {page === 'archive' && <ArchivePage users={overview.users} />}
         {page === 'admin' && <Admin data={overview} onSaved={load} />}
         {page === 'audit' && <AuditPage users={overview.users} />}
       </main>
@@ -319,7 +321,7 @@ function TransportTable({ list, data, onEdit }: { list: Transport[] | undefined;
             return (
               <tr key={t.id} className={`transition hover:bg-slate-50 ${t.status === 'cancelled' ? 'text-dim line-through' : ''}`} data-testid="row" data-status={t.status}>
                 <td className="text-lg font-bold">{t.pickup}</td><td>{t.from_name}</td><td>{t.to_name}</td><td>{t.arrive_by ?? '–'}</td>
-                <td>{t.patient}{t.phone && <span className="block text-sm">{t.phone}</span>}</td>
+                <td>{t.patient}{list.some((x) => x.trip_id === t.trip_id && x.id !== t.id) && <span className="block text-sm font-semibold text-sky-800">Společná cesta C{t.trip_id}</span>}{t.phone && <span className="block text-sm">{t.phone}</span>}</td>
                 <td>{details(t)}{t.note && <span className="block text-sm">{t.note}</span>}</td>
                 <td>{t.driver_name ?? '–'}{over > CAPACITY && <span className="block text-sm font-semibold text-red-800">Přes kapacitu: {over} osob</span>}</td>
                 <td>

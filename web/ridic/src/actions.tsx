@@ -14,7 +14,8 @@ interface Reading {
   title: string;
   confirm: string;
   place: string;
-  transport?: Transport;
+  /** Všichni, kterých se krok týká. Prázdné = jízda bez pacienta. */
+  transports?: Transport[];
   /** Místo může řidič změnit (odstavení vozidla). */
   editPlace?: boolean;
 }
@@ -40,21 +41,23 @@ export function ReadingDialog({ v, step, onClose }: { v: View; step: Reading; on
   }, []);
 
   const value = Number(odometer);
+  const group = step.transports ?? [];
   const tooLow = value < min;
-  const load = step.kind === 'depart' && step.transport ? people([...book.onboard, step.transport.id], v.transports) : 0;
+  const load = step.kind === 'depart' ? people([...book.onboard, ...group.map((t) => t.id)], v.transports) : 0;
   const { submit, busy, error } = useSubmit(async () => {
-    await record({ shift_id: v.current!.id, kind: step.kind, at, odometer: value, place, transport_id: step.transport?.id ?? null });
+    const event = { shift_id: v.current!.id, kind: step.kind, at, odometer: value, place };
+    await record(...(group.length ? group.map((t) => ({ ...event, transport_id: t.id })) : [{ ...event, transport_id: null }]));
     onClose();
   });
 
   return (
     <Modal title={step.title} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
-        {step.transport && (
-          <p>
-            <strong>{step.transport.patient}</strong>, {details(step.transport)}
+        {group.map((t) => (
+          <p key={t.id}>
+            <strong>{t.patient}</strong>, {details(t)}
           </p>
-        )}
+        ))}
         {step.editPlace ? (
           <Label text="Místo">
             <PlaceInput value={place} onChange={setPlace} />
@@ -107,12 +110,17 @@ export function PlaceInput({ value, onChange }: { value: string; onChange: (v: s
   );
 }
 
+/** Společná cesta: krok platí pro všechny, kdo jsou ve stejném stavu. Kdo nejede, toho řidič předem odhlásí. */
+const together = (t: Transport, v: View) =>
+  v.transports.filter((x) => x.id === t.id || (t.trip_id != null && x.trip_id === t.trip_id && x.actionable && x.status === t.status));
+
 /** Tlačítka pro další krok převozu. */
 export function TransportActions({ t, v }: { t: Transport; v: View }) {
   const [step, setStep] = useState<Reading | null>(null);
   const [failing, setFailing] = useState(false);
   if (!v.current) return <p className="text-slate-600">Převoz zahájíte po začátku směny.</p>;
-  const read = (kind: Kind, title: string, confirm: string, place: string) => setStep({ kind, title, confirm, place, transport: t });
+  const mates = together(t, v);
+  const read = (kind: Kind, title: string, confirm: string, place: string) => setStep({ kind, title, confirm, place, transports: mates });
   const waiting = t.status === 'planned' || t.status === 'enroute' || t.status === 'at_pickup';
   const departing = () => read('depart', 'Výjezd s pacientem', 'Zapsat výjezd', t.from_name);
   return (
@@ -120,7 +128,10 @@ export function TransportActions({ t, v }: { t: Transport; v: View }) {
       {t.status === 'planned' && (
         <button
           className="btn-step bg-ink hover:bg-ink-2"
-          onClick={() => record({ shift_id: v.current!.id, kind: 'enroute', at: new Date().toISOString(), place: t.from_name, transport_id: t.id })}
+          onClick={() => {
+            const at = new Date().toISOString();
+            void record(...mates.map((x) => ({ shift_id: v.current!.id, kind: 'enroute' as const, at, place: t.from_name, transport_id: x.id })));
+          }}
         >
           <Navigation size={22} /> Vyrazit k pacientovi
         </button>
@@ -204,6 +215,7 @@ export function TransportCard({ t, v, open, onToggle }: { t: MyTransport; v: Vie
           {t.note && <p className="flex gap-2.5 rounded-2xl bg-fog p-3"><MessageSquareText size={20} className="mt-0.5 shrink-0 text-dim" />{t.note}</p>}
           {t.actionable && t.cancelled_at && <ErrorBox text="Dispečink tento převoz mezitím zrušil. Domluvte se s ním." />}
           {t.failed_note && t.status === 'failed' && <p>Důvod: {t.failed_note}</p>}
+          {t.actionable && together(t, v).length > 1 && <p className="rounded-2xl bg-sky-100 px-4 py-3 text-sky-950">Jede společně: {together(t, v).map((x) => x.patient).join(', ')}. Krok se zapíše všem.</p>}
           {t.actionable && <TransportActions t={t} v={v} />}
           {!t.actionable && t.status === 'onboard' && <p>Veze jiný řidič.</p>}
           <div className="flex gap-2">

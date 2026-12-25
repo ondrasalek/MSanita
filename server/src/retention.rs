@@ -37,11 +37,12 @@ async fn clean(db: &PgPool, positions: Option<i32>, patients: Option<i32>, audit
         "update events e set note = '', place = case when place is null or exists(select 1 from places where name = place) then place else 'Adresa odstraněna' end
           from shifts s where s.id = e.shift_id and s.ended_at < now() - make_interval(days => $1)
           and (e.note <> '' or e.place not in (select name from places union select 'Adresa odstraněna'))",
-        "update transports t set patient = 'Odstraněno', phone = '', insurer = '', note = '', mobility = 'sedici', oxygen = false,
+        "update transports t set patient = 'Odstraněno', patient_id = null, phone = '', insurer = '', note = '', mobility = 'sedici', oxygen = false,
           from_name = case when f then from_name else 'Adresa odstraněna' end, from_lat = case when f then from_lat end, from_lon = case when f then from_lon end,
           to_name = case when g then to_name else 'Adresa odstraněna' end, to_lat = case when g then to_lat end, to_lon = case when g then to_lon end
           from (select id as tid, exists(select 1 from places where name = from_name) f, exists(select 1 from places where name = to_name) g from transports) x
           where x.tid = t.id and t.patient <> 'Odstraněno' and t.day < current_date - $1",
+        "delete from patients p where created_at < now() - make_interval(days => $1) and not exists(select 1 from transports where patient_id = p.id)",
         "delete from notifications where created_at < now() - make_interval(days => $1)",
     ] {
         sqlx::query(sql).bind(days).execute(&mut *tx).await?;

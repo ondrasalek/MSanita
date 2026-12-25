@@ -9,7 +9,7 @@ Webová aplikace pro zdravotnickou dopravní službu: dispečink plánuje převo
 > **Ukázkový projekt, ne certifikovaný software.** Zpracovává údaje o zdravotním stavu. Před provozem se skutečnými pacienty si přečtěte [Bezpečnost a GDPR](docs/BEZPECNOST-A-GDPR.md).
 
 - **Řidič** `/ridic/`: PWA pro tablet nebo telefon. Převozy, Výjezd/Příjezd, kniha jízd, GPS, mapa bez signálu.
-- **Dispečink** `/dispecink/`: sanity na mapě i v tabulce, zadávání převozů, knihy jízd, zprávy řidičům, správa.
+- **Dispečink** `/dispecink/`: sanity na mapě i v tabulce, zadávání převozů, knihy jízd, zprávy řidičům, archiv s exportem, protokol přístupů, správa.
 
 ## Spuštění
 
@@ -58,6 +58,7 @@ mapa PMTiles v OPFS             ◄──  /map (Range) ─┘             ◄�
 - Každý záznam řidiče se nejdřív uloží do SQLite v zařízení a má vlastní UUID, opakované odeslání nic nezdvojí.
 - Když dispečer zruší nebo přeřadí převoz, který už řidič bez signálu veze, záznam se přijme a dispečink dostane upozornění.
 - Kniha jízd se počítá z událostí (`web/shared/logbook.ts`) mezi stavy tachometru. Platí tachometr potvrzený řidičem, GPS jen předvyplňuje.
+- Každý pacient má kartu s ID (`P1001`) a každá cesta číslo (`C1001`). Společná cesta je víc převozů se stejným číslem, každý pacient má vlastní stav i pojišťovnu, řidič klepne jednou.
 - Ukládají se přesné časy, na 5 minut nahoru se zaokrouhluje jen zobrazení.
 - Nová mapa: `scripts/map.sh RRRRMMDD` (datum z https://maps.protomaps.com/builds/). Aplikace ji sama nabídne.
 
@@ -93,6 +94,8 @@ update users set totp_secret = null where login = 'admin';
 ```
 
 ## Omezení
+
+- Export převozů je CSV jako podklad pro vyúčtování, **ne datové rozhraní pojišťoven** (dávky KDAVKA): chybí kódy výkonů, IČP ani číslo žádanky aplikace neeviduje. Km se u společné jízdy uvádějí u každého pacienta, sloupec „Pacientů společně“ říká, kolik jich ve voze bylo.
 
 - PWA nemůže sledovat polohu, když je displej zhasnutý nebo je v popředí jiná aplikace (třeba navigace). Aplikace proto drží displej rozsvícený. Trvalé sledování by vyžadovalo nativní obal (Capacitor/Tauri).
 - Doručení oznámení při zavřené aplikaci (Web Push) zatím není ověřené na skutečném zařízení.

@@ -110,9 +110,12 @@ const loadLocal = async () => {
 };
 
 /** Nejdřív do SQLite, teprve potom na server. Bez signálu záznam počká. */
-export async function record(event: Omit<Ev, 'id'>) {
-  const e = { id: crypto.randomUUID(), ...event };
-  await sql('insert into events (id, body) values (?, ?)', e.id, JSON.stringify(e));
+/** Víc událostí najednou = jeden krok společné cesty, zapíše se celý, nebo vůbec. */
+export async function record(...events: Omit<Ev, 'id'>[]) {
+  await batch(events.map((event) => {
+    const e = { id: crypto.randomUUID(), ...event };
+    return ['insert into events (id, body) values (?, ?)', [e.id, JSON.stringify(e)]] as Statement;
+  }));
   await loadLocal();
   void sync();
 }

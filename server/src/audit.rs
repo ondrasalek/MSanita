@@ -45,6 +45,19 @@ pub async fn insert(db: &PgPool, user: Option<Uuid>, ip: &str, action: &str, abo
     Ok(())
 }
 
+/// Jeden záznam za celý výpis, dohledatelný i podle jednotlivého převozu.
+pub async fn write_many(db: &PgPool, user: &User, action: &str, detail: &str, transports: &[Uuid]) -> Result<(), sqlx::Error> {
+    sqlx::query("insert into audit (user_id, ip, action, detail, transports) values ($1, $2, $3, $4, $5)")
+        .bind(user.id)
+        .bind(&user.ip)
+        .bind(action)
+        .bind(detail)
+        .bind(transports)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Převozy, které má řidič uložené v zařízení. Jednou za den pro každý převoz.
 pub async fn driver_download(db: &PgPool, user: &User) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -80,7 +93,7 @@ pub async fn list(Dispatcher(me): Dispatcher, State(app): State<AppState>, Query
           from audit a left join users u on u.id = a.user_id left join transports t on t.id = a.transport_id
           where ($1::text is null or (a.at at time zone 'Europe/Prague')::date = $1::text::date)
             and ($2 is null or a.user_id = $2)
-            and ($3 is null or a.transport_id = $3 or (a.action = $4 and a.day in (select day from days)
+            and ($3 is null or a.transport_id = $3 or $3 = any(a.transports) or (a.action = $4 and a.day in (select day from days)
               and a.at >= coalesce((select min(at) from audit where transport_id = $3 and action = 'Založení převozu'), '-infinity')))
           order by a.id desc limit 500) r",
     )

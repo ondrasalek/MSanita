@@ -43,6 +43,7 @@ test('dispečer si nastaví kódy, každý platí jednou a heslo samo nestačí'
   await expect(page.getByRole('button', { name: 'Nový převoz' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Odhlásit' }).click();
+  await expect(page.getByLabel('Heslo')).toBeVisible();
   await signIn(page, `${server.url}/dispecink/`, 'dispecer');
   await page.getByLabel('Kód z aplikace').fill(used);
   await page.getByRole('button', { name: 'Potvrdit' }).click();
@@ -119,7 +120,7 @@ test('kdo má den otevřený, je v historii i u převozu založeného později',
   await request.get(`${api}/day?day=${day}`);
   expect(views()).toBe(before);
   const { transports } = await (await request.get(`${api}/day?day=${day}`)).json();
-  const created = await request.post(`${api}/transports`, { data: { ...transports[0], patient: 'p. Pozdní', driver_id: null } });
+  const created = await request.post(`${api}/transports`, { data: [{ ...transports[0], patient: 'p. Pozdní', patient_id: null, trip_id: null, driver_id: null }] });
   expect(created.ok(), await created.text()).toBe(true);
   await request.get(`${api}/day?day=${day}`);
   const id = server.sql("select id from transports where patient = 'p. Pozdní'");

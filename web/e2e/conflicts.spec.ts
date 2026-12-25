@@ -180,7 +180,7 @@ test('pravidla na serveru', async ({ playwright }) => {
   const save = () => api.put(`/api/dispecink/transports/${t.id}/${t.version}`, { data: { ...t, note: 'změna' } });
   expect((await save()).status()).toBe(204);
   expect((await save()).status()).toBe(409);
-  expect((await post('/api/dispecink/transports', { ...t, patient: '' })).status()).toBe(400);
+  expect((await post('/api/dispecink/transports', [{ ...t, patient: '' }])).status()).toBe(400);
 });
 
 test('cizí pacienti nejsou v zařízení řidiče a staré údaje se samy smažou', async ({ playwright }) => {

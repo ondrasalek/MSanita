@@ -10,7 +10,7 @@ Provozovatel je správcem údajů a před ostrým provozem musí splnit body ozn
 |---|---|
 | Hesla | Argon2, nová alespoň 12 znaků, po 10 chybách přihlášení heslem 15 minut stojí, omezení i podle IP adresy |
 | Druhé ověření | Povinné. Přístupový klíč (passkey, odolný proti podvrženým stránkám) nebo jednorázový kód. Každý kód platí jednou, po 5 chybách pauza 15 minut. Změnu potvrzuje heslo |
-| Protokol | Kdo a kdy si zobrazil den s převozy, komu se převoz stáhl do zařízení, kdo co změnil, přihlášení i neúspěšná, s IP adresou. V detailu převozu je historie jednoho pacienta |
+| Protokol | Kdo a kdy si zobrazil den s převozy, komu se převoz stáhl do zařízení, kdo co změnil, přihlášení i neúspěšná, s IP adresou. I vyhledání pacienta, archiv a export. V detailu převozu je historie jednoho pacienta |
 | Přihlášení | Náhodný token, v databázi jen jeho hash. Cookie HttpOnly, Secure, SameSite=Strict, oddělená pro řidiče a dispečink. Dispečink 12 hodin, řidič 30 dní |
 | Oprávnění | Každý požadavek ověřuje roli na serveru. Řidič zapisuje jen do vlastní směny a k převozům, které měl přidělené |
 | Vstupy | SQL jen s parametry, omezení i v databázi, tělo požadavku do 2 MB |
@@ -31,7 +31,9 @@ Provozovatel je správcem údajů a před ostrým provozem musí splnit body ozn
 
 - **Data v zařízení řidiče nejsou šifrovaná aplikací.** Zařízení musí mít zámek a šifrování systému. Odhlášení na dálku se projeví, až když se zařízení připojí a aplikace je otevřená. Neodeslané záznamy jízd (čas, místo, tachometr) v něm zůstanou do přihlášení téhož řidiče.
 - Protokol zaznamenává zobrazení celého dne, ne pohled na konkrétní řádek. Opakované zobrazení téhož zapisuje jednou za hodinu a po každé změně převozu v tom dni. Kdo má přístup k databázi, může ho změnit.
-- Klíče pro jednorázové kódy jsou v databázi nešifrované, zálohy proto musí být šifrované.
+- Klíče pro jednorázové kódy jsou v databázi nešifrované. Zálohy z Coolify do S3 také nejsou šifrované, obsahují údaje pacientů a přístup k úložišti proto musí být stejně omezený jako k databázi.
+- Vyexportované CSV už aplikace nehlídá. V protokolu je, kdo a kdy ho stáhl, smazat ho musí on.
+- Lhůta `KEEP_PATIENTS_DAYS` platí pro živou databázi. Ze záloh údaje zmizí, až se přepíší (30 kopií = 30 dní).
 - **Každý dispečer je i správce** (zakládá účty, mění hesla, ruší druhé ověření ostatním).
 - Kdo zná přihlašovací jméno, může účet opakovaně na 15 minut zablokovat přihlášení heslem. Přístupový klíč funguje dál.
 - Závislost `crypto-bigint` 0.5 (podepisování oznámení, z knihovny `web-push`) má hlášenou slabinu v časování [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387), oprava čeká na `web-push`. V ohrožení by byl nanejvýš klíč k oznámením, ne údaje pacientů. Knihovna `chrono` už není udržovaná (RUSTSEC-2026-0543). `npm audit` hlásí 4 středně závažné nálezy jen v nástrojích pro sestavení, v aplikaci samotné žádný.
@@ -40,12 +42,14 @@ Provozovatel je správcem údajů a před ostrým provozem musí splnit body ozn
 
 | Údaj | Proč | Kde |
 |---|---|---|
-| Pacient: jméno, telefon, pojišťovna, adresy, pohyblivost, kyslík, poznámka | Provedení převozu | Server, zařízení přiděleného řidiče (7 dní zpět a dopředu) |
+| Číslo pojištěnce (rodné číslo) | Vyúčtování s pojišťovnou | Jen server a dispečink, řidič ho nedostane |
+| Pacient: ID, jméno, telefon, pojišťovna, adresy, pohyblivost, kyslík, poznámka | Provedení převozu | Server, zařízení přiděleného řidiče (7 dní zpět a dopředu) |
 | Řidič: jméno, směny, stav tachometru | Kniha jízd | Server, zařízení |
 | Poloha vozidla | Řízení převozů | Server, **jen během směny**. Mimo směnu zůstává v zařízení |
 
 Třetím stranám jde jen toto:
 - **Apple, Google, Mozilla, Microsoft:** obecný text oznámení („Nový převoz“) bez údajů o pacientovi.
+- **Cloudflare,** když doména vede přes její proxy nebo tunel: rozšifruje veškerý provoz včetně údajů o pacientech. Je pak zpracovatelem a patří do smluv, nebo proxy vypnout.
 - **Zvolená navigace:** souřadnice cíle, a to až po klepnutí na Navigovat. U převozu z domova jde o polohu bydliště.
 
 ## Co zbývá provozovateli

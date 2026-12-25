@@ -42,6 +42,12 @@ export interface Transport {
   version: number;
   status: Status;
   failed_note: string | null;
+  /** Převozy se stejným číslem jedou společně. */
+  trip_id: number;
+  patient_id: string | null;
+  patient_code: number | null;
+  /** Jen v dispečinku, řidič číslo pojištěnce nedostane. */
+  insured_no?: string;
 }
 
 export interface Shift {

@@ -234,7 +234,10 @@ function Onboard({ v }: { v: View }) {
           <button
             className="btn-brand w-full"
             onClick={async () => {
-              await record({ shift_id: v.current!.id, kind: 'undo', at: new Date().toISOString(), ref_id: undo.id });
+              const at = new Date().toISOString();
+              // Krok společné cesty je víc záznamů se stejným časem, vrátit se musí všechny.
+              const same = v.current!.events.filter((e) => e.kind === undo.kind && e.at === undo.at);
+              await record(...same.map((e) => ({ shift_id: v.current!.id, kind: 'undo' as const, at, ref_id: e.id })));
               setConfirm(false);
             }}
           >

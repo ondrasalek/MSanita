@@ -1,3 +1,4 @@
+mod archive;
 mod audit;
 mod auth;
 mod dispatch;
@@ -163,7 +164,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(account(auth::DISPATCH))
         .route("/overview", get(dispatch::overview))
         .route("/day", get(dispatch::day))
-        .route("/transports", post(dispatch::create_transport))
+        .route("/transports", post(dispatch::create_transports))
         .route("/transports/{id}/{version}", put(dispatch::update_transport).delete(dispatch::cancel_transport))
         .route("/shifts/{id}/close", post(dispatch::close_shift))
         .route("/messages", post(dispatch::message))
@@ -175,6 +176,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/users/{id}/logout", post(dispatch::logout_user))
         .route("/users/{id}/reset", post(dispatch::reset_second))
         .route("/audit", get(audit::list))
+        .route("/archive", get(archive::list))
+        .route("/archive.csv", get(archive::export))
+        .route("/patients", get(archive::patients))
         .route("/stream", get(async |_: auth::Dispatcher, State(app): State<AppState>| notify::stream(&app, To::Dispatch)));
 
     let router = Router::new()
