@@ -31,14 +31,16 @@ export function useTracking(shiftId: string | undefined, attempt: number) {
       denied = false;
       set({ gps: 'waiting' });
       watch = navigator.geolocation.watchPosition(
-      ({ coords, timestamp }) => {
+      ({ coords }) => {
+        // Ne `timestamp` z prohlížeče: iOS ho umí vrátit o 31 let zpátky (počítá od roku 2001). Díky maximumAge 0 je poloha vždy čerstvá.
+        const now = Date.now();
         if (coords.accuracy > 100) {
           // Vypnutá „Přesná poloha“ v telefonu dává odchylku v kilometrech, na trasu ani mapu se nehodí.
           if (!last) set({ gps: coords.accuracy > 1000 ? 'coarse' : 'waiting' });
           return;
         }
-        const p: Position = { shift_id: shiftId ?? '', at: new Date(timestamp).toISOString(), lat: coords.latitude, lon: coords.longitude, speed: coords.speed, accuracy: coords.accuracy };
-        const seconds = last ? (timestamp - Date.parse(last.at)) / 1000 : Infinity;
+        const p: Position = { shift_id: shiftId ?? '', at: new Date(now).toISOString(), lat: coords.latitude, lon: coords.longitude, speed: coords.speed, accuracy: coords.accuracy };
+        const seconds = last ? (now - Date.parse(last.at)) / 1000 : Infinity;
         // Stojící auto: GPS poskakuje, proto drobné posuny nezapisujeme a jednou za minutu jen potvrdíme polohu.
         const moved = last ? meters(last, p) > Math.max(20, coords.accuracy) : true;
         if (seconds < 5 || (!moved && seconds < 60)) return;

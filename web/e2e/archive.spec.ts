@@ -97,3 +97,17 @@ test('společná cesta dvou pacientů, archiv podle ID a export pro pojišťovnu
   expect(actions).toContain('Export převozů');
   expect((await tablet.request.get(`${server.url}/api/dispecink/archive.csv`)).status()).toBe(401);
 });
+
+test('chybný čas polohy z iPhonu se nepoužije', async ({ browser }) => {
+  const tablet = await driver(browser, server, 'petr');
+  // iOS umí vrátit čas počítaný od roku 2001 místo 1970, tedy o 31 let zpátky.
+  await tablet.addInitScript(() => {
+    const watch = navigator.geolocation.watchPosition.bind(navigator.geolocation);
+    navigator.geolocation.watchPosition = (ok, ...rest) => watch((p) => ok({ coords: p.coords, timestamp: p.timestamp - 978_307_200_000 } as GeolocationPosition), ...rest);
+  });
+  await tablet.reload();
+  await startShift(tablet, '2000', '4A2 3000 Mercedes Sprinter');
+  const count = (when: string) => server.sql(`select count(*) from positions p join shifts s on s.id = p.shift_id join users u on u.id = s.driver_id where u.login = 'petr' and ${when}`);
+  await expect(() => expect(Number(count("p.at > now() - interval '1 minute'"))).toBeGreaterThan(0)).toPass({ timeout: 15_000 });
+  expect(count("p.at < now() - interval '1 day'")).toBe('0');
+});
