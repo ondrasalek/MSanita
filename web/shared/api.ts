@@ -1,8 +1,11 @@
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Dispečink zařízení odhlásil na dálku. */
+  revoked: boolean;
+  constructor(status: number, message: string, revoked = false) {
     super(message);
     this.status = status;
+    this.revoked = revoked;
   }
 }
 
@@ -18,10 +21,13 @@ export const client = (app: 'ridic' | 'dispecink') =>
     const text = await response.text();
     if (!response.ok) {
       let message = `Chyba serveru (${response.status})`;
+      let revoked = false;
       try {
-        message = JSON.parse(text).error ?? message;
+        const body = JSON.parse(text);
+        message = body.error ?? message;
+        revoked = body.revoked === true;
       } catch { /* odpověď není JSON, třeba z proxy */ }
-      throw new ApiError(response.status, message);
+      throw new ApiError(response.status, message, revoked);
     }
     return text ? JSON.parse(text) : (undefined as T);
   };

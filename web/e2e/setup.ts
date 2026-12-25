@@ -33,7 +33,7 @@ export class Server {
     this.process = spawn(join(root, 'server/target/debug/msanita-server'), {
       cwd: join(root, 'server'),
       stdio: ['ignore', 'ignore', 'inherit'],
-      env: { ...process.env, DATABASE_URL: `postgres://sanita:sanita@localhost:5544/${this.db}`, BIND: `127.0.0.1:${this.port}`, DEMO_DATA: '1', COOKIE_SECURE: '0', MAP_DIR: this.maps, ...env },
+      env: { ...process.env, DATABASE_URL: `postgres://sanita:sanita@localhost:5544/${this.db}`, BIND: `127.0.0.1:${this.port}`, DEMO_DATA: '1', COOKIE_SECURE: '0', REQUIRE_2FA: '0', PUBLIC_URL: this.url, MAP_DIR: this.maps, ...env },
     });
     await expect(async () => expect((await fetch(`${this.url}/ridic/`)).ok).toBe(true)).toPass({ timeout: 15_000 });
   }

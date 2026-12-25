@@ -13,6 +13,7 @@
   "dependencies": {
     "@fontsource-variable/figtree": "^6.0.0",
     "@protomaps/basemaps": "^5.7.2",
+    "@simplewebauthn/browser": "^14.2.0",
     "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
     "lucide-react": "^1.96.0",
     "maplibre-gl": "^6.23.1",

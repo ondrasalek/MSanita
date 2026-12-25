@@ -1,8 +1,10 @@
+mod audit;
 mod auth;
 mod dispatch;
 mod driver;
 mod notify;
 mod retention;
+mod second;
 
 use axum::{
     Json, Router,
@@ -32,6 +34,11 @@ pub struct App {
     login_failures: Mutex<HashMap<String, (u32, Instant)>>,
     dummy_hash: String,
     cookie_secure: bool,
+    /// Server je za proxy, která doplňuje X-Forwarded-For.
+    trust_proxy: bool,
+    require_2fa: bool,
+    webauthn: webauthn_rs::Webauthn,
+    ceremonies: Mutex<second::Ceremonies>,
     vapid_private: String,
     vapid_public: String,
     vapid_subject: String,
@@ -60,6 +67,8 @@ impl App {
 #[derive(Debug)]
 pub enum Error {
     Unauthorized,
+    /// Zařízení odhlásil dispečink, na rozdíl od vypršení má smazat údaje o pacientech.
+    Revoked,
     Status(StatusCode, &'static str),
     /// Databáze odmítla obsah dat (formát, omezení), chyba je na straně klienta.
     Data(sqlx::Error),
@@ -77,6 +86,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Error::Unauthorized => "Přihlaste se.",
+            Error::Revoked => "Dispečink toto zařízení odhlásil.",
             Error::Status(_, message) => message,
             Error::Data(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => "Záznam se stejným názvem už existuje.",
             Error::Data(_) => "Neplatná nebo neúplná data.",
@@ -88,7 +98,7 @@ impl fmt::Display for Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match &self {
-            Error::Unauthorized => StatusCode::UNAUTHORIZED,
+            Error::Unauthorized | Error::Revoked => StatusCode::UNAUTHORIZED,
             Error::Status(status, _) => *status,
             Error::Data(_) => StatusCode::BAD_REQUEST,
             Error::Db(e) => {
@@ -96,7 +106,7 @@ impl IntoResponse for Error {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         };
-        (status, Json(json!({ "error": self.to_string() }))).into_response()
+        (status, Json(json!({ "error": self.to_string(), "revoked": matches!(self, Error::Revoked) }))).into_response()
     }
 }
 
@@ -119,6 +129,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?
     };
     let vapid_public = BASE64_URL_SAFE_NO_PAD.encode(web_push::VapidSignatureBuilder::from_base64_no_sub(&vapid_private)?.get_public_key());
+    // Přístupové klíče jsou vázané na doménu, po její změně přestanou platit.
+    let origin = webauthn_rs::prelude::Url::parse(&var("PUBLIC_URL", "http://localhost:8787"))?;
+    let webauthn = webauthn_rs::WebauthnBuilder::new(origin.host_str().ok_or("PUBLIC_URL nemá doménu")?, &origin)?.rp_name("MSANITA").build()?;
     let map_dir = PathBuf::from(var("MAP_DIR", "../data/map"));
     let web = PathBuf::from(var("WEB_DIR", "../web/dist"));
     let app: AppState = Arc::new(App {
@@ -127,6 +140,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         login_failures: Mutex::default(),
         dummy_hash: auth::hash("dummy"),
         cookie_secure: var("COOKIE_SECURE", "1") != "0",
+        trust_proxy: var("TRUST_PROXY", "0") == "1",
+        require_2fa: var("REQUIRE_2FA", "1") != "0",
+        webauthn,
+        ceremonies: Mutex::default(),
         vapid_private,
         vapid_public,
         vapid_subject: var("VAPID_SUBJECT", "mailto:admin@example.com"),
@@ -136,16 +153,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     retention::start(app.db.clone())?;
 
     let ridic = Router::new()
-        .route("/login", post(|s, b| auth::login(auth::DRIVER, s, b)))
-        .route("/logout", post(|s, p| auth::logout(auth::DRIVER, s, p)))
+        .merge(account(auth::DRIVER))
         .route("/snapshot", get(driver::snapshot))
         .route("/sync", post(driver::sync))
         .route("/notifications/read", post(driver::read_notifications))
         .route("/push", post(notify::subscribe))
         .route("/stream", get(async |_: auth::Driver, State(app): State<AppState>| notify::stream(&app, To::Drivers)));
     let dispecink = Router::new()
-        .route("/login", post(|s, b| auth::login(auth::DISPATCH, s, b)))
-        .route("/logout", post(|s, p| auth::logout(auth::DISPATCH, s, p)))
+        .merge(account(auth::DISPATCH))
         .route("/overview", get(dispatch::overview))
         .route("/day", get(dispatch::day))
         .route("/transports", post(dispatch::create_transport))
@@ -157,6 +172,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/places", post(dispatch::save_place))
         .route("/places/{id}", delete(dispatch::delete_place))
         .route("/users", post(dispatch::save_user))
+        .route("/users/{id}/logout", post(dispatch::logout_user))
+        .route("/users/{id}/reset", post(dispatch::reset_second))
+        .route("/audit", get(audit::list))
         .route("/stream", get(async |_: auth::Dispatcher, State(app): State<AppState>| notify::stream(&app, To::Dispatch)));
 
     let router = Router::new()
@@ -177,6 +195,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("MSANITA běží: http://{addr}/ridic/ a http://{addr}/dispecink/");
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+/// Přihlášení a druhé ověření, stejné pro obě aplikace.
+fn account(role: auth::Role) -> Router<AppState> {
+    Router::new()
+        .route("/login", post(move |s, h, b| auth::login(role, s, h, b)))
+        .route("/login/totp", post(move |s, h, b| second::login_totp(role, s, h, b)))
+        .route("/login/passkey/start", post(second::passkey_start))
+        .route("/login/passkey", post(move |s, h, b| second::passkey_finish(role, s, h, b)))
+        .route("/logout", post(move |s, h| auth::logout(role, s, h)))
+        .route("/security", get(move |s, h| second::overview(role, s, h)))
+        .route("/security/totp/start", post(move |s, h, b| second::totp_start(role, s, h, b)))
+        .route("/security/totp", post(move |s, h, b| second::totp_finish(role, s, h, b)))
+        .route("/security/passkey/start", post(move |s, h, b| second::register_start(role, s, h, b)))
+        .route("/security/passkey", post(move |s, h, b| second::register_finish(role, s, h, b)))
+        .route("/security/remove", post(move |s, h, b| second::remove(role, s, h, b)))
 }
 
 async fn first_run(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
@@ -221,6 +255,7 @@ async fn headers(request: Request<axum::body::Body>, next: Next) -> Response {
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000")); // na http ho prohlížeč ignoruje
+    headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));
     headers.insert("permissions-policy", HeaderValue::from_static("geolocation=(self), camera=(), microphone=()"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,

@@ -7,11 +7,12 @@ import { MapView, remoteMap, type Pin } from '../../shared/map.tsx';
 import '../../shared/style.css';
 import { ago, czDay, hm, pragueDay } from '../../shared/time.ts';
 import type { Ev } from '../../shared/types.ts';
-import { Clock, DayPicker, ErrorBox, Label, LogbookTable, LoginForm, Logo, Modal, useSubmit, Welcome } from '../../shared/ui.tsx';
+import { Clock, DayPicker, ErrorBox, Label, LogbookTable, Logo, Modal, useSubmit, Welcome } from '../../shared/ui.tsx';
+import { LoginForm, Security } from '../../shared/security.tsx';
 import { PlaceInput, ReadingDialog, TransportCard } from './actions.tsx';
 import { useTracking } from './gps.ts';
 import { IOS } from './navigate.tsx';
-import { api, discardRejected, login, logout, record, start, sync, updateMap, useStore, view, type View } from './store.ts';
+import { api, discardRejected, logout, record, signedIn, start, sync, updateMap, useStore, view, type View } from './store.ts';
 
 type Page = 'home' | 'transports' | 'logbook';
 
@@ -23,7 +24,10 @@ function App() {
   if (!s.data) {
     return (
       <Welcome claim="Převozy, kniha jízd i mapa. Také bez signálu.">
-        <LoginForm title="Přihlášení řidiče" hint="Po přihlášení se prohlížeč zeptá na polohu. Dispečink ji vidí jen během směny." onLogin={login} />
+        <div className="w-full space-y-4">
+          {s.revoked && <p role="status" className="mx-auto max-w-sm rounded-2xl bg-amber-100 px-4 py-3 text-amber-950">Dispečink toto zařízení odhlásil. Údaje o pacientech jsou z něj smazané, neodeslané záznamy jízd počkají na vaše přihlášení.</p>}
+          <LoginForm title="Přihlášení řidiče" hint="Po přihlášení se prohlížeč zeptá na polohu. Dispečink ji vidí jen během směny." api={api} onDone={signedIn} />
+        </div>
       </Welcome>
     );
   }
@@ -89,7 +93,7 @@ function Main() {
       {bell && <Notifications onClose={() => setBell(false)} />}
       {relogin && (
         <Modal title="Přihlášení vypršelo" onClose={() => setRelogin(false)}>
-          <LoginForm title={v.me.name} onLogin={(l, p) => login(l, p).then(() => setRelogin(false))} />
+          <LoginForm title={v.me.name} api={api} onDone={(me) => signedIn(me).then(() => setRelogin(false))} />
         </Modal>
       )}
       {account && <Account v={v} onClose={() => setAccount(false)} />}
@@ -442,6 +446,7 @@ function Account({ v, onClose }: { v: View; onClose: () => void }) {
         <p>Mapa v zařízení: {s.map ? `verze ${mapDate(s.map.version)}` : 'není stažená'}</p>
         {v.current && <p>Před odhlášením ukončete směnu v Knize jízd tlačítkem Odstavit vozidlo.</p>}
         {v.unsent > 0 && <p>V zařízení čekají na odeslání {v.unsent} záznamy. Odhlásit se půjde, až se odešlou.</p>}
+        {s.online && !s.loginNeeded && <Security api={api} />}
         <p className="text-dim">Odhlášení smaže ze zařízení údaje o pacientech.</p>
         <ErrorBox text={error} />
         <button className="btn-brand w-full" disabled={busy || !!blocked} onClick={() => submit()}>Odhlásit</button>

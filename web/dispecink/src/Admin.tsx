@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { MapView, remoteMap } from '../../shared/map.tsx';
+import { ago } from '../../shared/time.ts';
 import type { Place, Vehicle } from '../../shared/types.ts';
 import { ErrorBox, Label, Modal, useSubmit } from '../../shared/ui.tsx';
 import { api, type Overview, type User } from './main.tsx';
@@ -16,7 +17,7 @@ export function Admin({ data, onSaved }: { data: Overview; onSaved: () => void }
         {data.vehicles.map((v) => <Row key={v.id} name={v.plate} detail={v.name} off={!v.active} onEdit={() => setEdit({ kind: 'vehicle', item: v })} />)}
       </List>
       <List title="Uživatelé" onAdd={() => setEdit({ kind: 'user', item: { active: true, role: 'ridic' } })}>
-        {data.users.map((u) => <Row key={u.id} name={u.name} detail={`${u.role === 'ridic' ? 'řidič' : 'dispečer'}, ${u.login}`} off={!u.active} onEdit={() => setEdit({ kind: 'user', item: u })} />)}
+        {data.users.map((u) => <Row key={u.id} name={u.name} detail={`${u.role === 'ridic' ? 'řidič' : 'dispečer'}, ${u.login}${u.devices ? `, zařízení: ${u.devices}` : ''}`} off={!u.active} onEdit={() => setEdit({ kind: 'user', item: u })} />)}
       </List>
       <List title="Místa" onAdd={() => setEdit({ kind: 'place', item: {} })}>
         {data.places.map((p) => <Row key={p.id} name={p.name} detail={p.address} onEdit={() => setEdit({ kind: 'place', item: p })} />)}
@@ -75,13 +76,22 @@ function VehicleForm({ item, onClose, onSaved }: FormProps<Vehicle>) {
   );
 }
 
-function UserForm({ item, onClose, onSaved }: FormProps<User>) {
+function UserForm({ item, data, onClose, onSaved }: FormProps<User>) {
   const [u, setU] = useState({ id: item.id ?? null, login: item.login ?? '', name: item.name ?? '', role: item.role ?? 'ridic', active: item.active ?? true, password: '' });
   const { submit, busy, error } = useSubmit(async () => {
     await api('users', u);
     onSaved();
     onClose();
   });
+  // Obojí se potvrzuje druhým klepnutím.
+  const [asked, setAsked] = useState('');
+  const act = useSubmit(async (what: 'logout' | 'reset') => {
+    if (asked !== what) return setAsked(what);
+    await api(`users/${item.id}/${what}`, {});
+    onSaved();
+    onClose();
+  });
+  const factors = [item.passkeys ? `přístupové klíče: ${item.passkeys}` : '', item.totp ? 'kódy z aplikace' : ''].filter(Boolean).join(', ');
   return (
     <Modal title={item.id ? 'Upravit uživatele' : 'Nový uživatel'} onClose={onClose}>
       <form className="space-y-4" onSubmit={submit}>
@@ -100,6 +110,18 @@ function UserForm({ item, onClose, onSaved }: FormProps<User>) {
         <ErrorBox text={error} />
         <button className="btn-brand" disabled={busy}>Uložit</button>
       </form>
+      {item.id && (
+        <section className="mt-6 space-y-3 border-t border-line pt-4">
+          <h3 className="text-lg font-bold">Zařízení a ověření</h3>
+          <p>Přihlášená zařízení: <strong>{item.devices}</strong>{item.last_seen_at && item.devices ? `, naposledy aktivní ${ago(item.last_seen_at)}` : ''}<br />Druhé ověření: <strong>{factors || 'nenastavené'}</strong></p>
+          {item.role === 'ridic' && <p className="text-sm text-dim">Odhlášené zařízení smaže údaje o pacientech, jakmile se připojí k internetu.</p>}
+          <ErrorBox text={act.error} />
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-plain" disabled={act.busy || !item.devices} onClick={() => act.submit('logout')}>{asked === 'logout' ? 'Opravdu odhlásit?' : 'Odhlásit všechna zařízení'}</button>
+            {factors && item.id !== data.me.id && <button className="btn-plain text-red-800" disabled={act.busy} onClick={() => act.submit('reset')}>{asked === 'reset' ? 'Opravdu zrušit ověření a odhlásit?' : 'Zrušit druhé ověření'}</button>}
+          </div>
+        </section>
+      )}
     </Modal>
   );
 }

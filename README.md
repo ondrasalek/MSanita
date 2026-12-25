@@ -72,14 +72,24 @@ sanita.example.cz {
 }
 ```
 
-Vedle `compose.yml` vytvořte `.env` ještě před prvním spuštěním:
+Pro veřejný provoz je `compose.coolify.yml` (Coolify nebo jakýkoli Docker Compose za HTTPS proxy, která přepisuje `X-Forwarded-For`). Proměnné:
 
 ```sh
-ADMIN_PASSWORD=…          # alespoň 12 znaků, založí účet admin místo ukázkových
+PUBLIC_URL=https://sanita.example.cz   # vážou se na ni přístupové klíče, později neměnit
+ADMIN_PASSWORD=…          # alespoň 12 znaků, účet admin
 DB_PASSWORD=…             # jen písmena a číslice, je součástí adresy databáze
+MAP_VERSION=20261224      # čerstvé datum z https://maps.protomaps.com/builds/, starší se mažou
 VAPID_SUBJECT=mailto:…    # kontakt pro push služby
-KEEP_POSITIONS_DAYS=30    # mazání poloh, prázdné = nemazat
+KEEP_POSITIONS_DAYS=30    # mazání poloh
 KEEP_PATIENTS_DAYS=       # odstranění údajů o pacientech, lhůtu určí správce údajů
+KEEP_AUDIT_DAYS=          # mazání protokolu přístupů
+```
+
+Druhé ověření je povinné: každý si při prvním přihlášení nastaví přístupový klíč nebo kódy z aplikace. **Přihlaste se jako `admin` hned po nasazení** a přidejte si dva způsoby. Když o ně přijde jediný dispečer, pomůže jen databáze:
+
+```sql
+delete from passkeys where user_id = (select id from users where login = 'admin');
+update users set totp_secret = null where login = 'admin';
 ```
 
 ## Omezení

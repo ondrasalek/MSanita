@@ -3,6 +3,7 @@ import { CAPACITY, peakLoad } from '../../shared/logbook.ts';
 import { MapView, remoteMap, type Pin } from '../../shared/map.tsx';
 import { MOBILITY, type Mobility, type Transport } from '../../shared/types.ts';
 import { ErrorBox, Label, Modal, useSubmit } from '../../shared/ui.tsx';
+import { AuditList } from './Audit.tsx';
 import { api, type Overview } from './main.tsx';
 
 type Draft = Pick<
@@ -28,6 +29,7 @@ export function TransportForm({ transport, day, data, transports, onClose, onSav
   const [d, setD] = useState<Draft>(transport ?? empty(day));
   const [picking, setPicking] = useState<'from' | 'to' | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [history, setHistory] = useState(false);
   const change = (part: Partial<Draft>) => setD((old) => ({ ...old, ...part }));
   const started = transport?.status === 'onboard' || transport?.status === 'done';
 
@@ -125,6 +127,12 @@ export function TransportForm({ transport, day, data, transports, onClose, onSav
           )}
         </div>
       </form>
+      {transport && (
+        <div className="mt-6 border-t border-line pt-4">
+          <button className="btn-plain" aria-expanded={history} onClick={() => setHistory(!history)}>Kdo převoz viděl a měnil</button>
+          {history && <AuditList query={`transport=${transport.id}`} />}
+        </div>
+      )}
     </Modal>
   );
 }

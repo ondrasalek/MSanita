@@ -1,4 +1,4 @@
-use crate::{App, AppState, Error, Res, auth::Driver, notify, notify::To};
+use crate::{App, AppState, Error, Res, audit, auth::Driver, notify, notify::To};
 use axum::{Json, extract::State, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 /// Vše, co řidič potřebuje, aby mohl pracovat bez signálu.
 pub async fn snapshot(Driver(me): Driver, State(app): State<AppState>) -> Res<Json<Value>> {
+    audit::driver_download(&app.db, &me).await?;
     let (mut data,): (Value,) = sqlx::query_as(
         "with d as (select (now() at time zone 'Europe/Prague')::date as today),
         my_shifts as (select f.* from shift_full f where f.driver_id = $1 and (f.ended_at is null or f.started_at > now() - interval '7 days'))

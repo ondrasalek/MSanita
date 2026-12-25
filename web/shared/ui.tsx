@@ -35,15 +35,15 @@ export const ErrorBox = ({ text }: { text: string }) =>
   text ? <p role="alert" className="rounded-lg bg-red-100 px-3 py-2 text-red-900">{text}</p> : null;
 
 /** Formulář s odesláním, blokací dvojkliku a zobrazením chyby. */
-export function useSubmit(action: () => Promise<unknown>) {
+export function useSubmit<T = void>(action: (arg: T) => Promise<unknown>) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const submit = async (e?: FormEvent) => {
-    e?.preventDefault();
+  const submit = async (arg: FormEvent | T) => {
+    if (arg && typeof arg === 'object' && 'preventDefault' in arg) arg.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await action();
+      await action(arg as T);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -51,26 +51,6 @@ export function useSubmit(action: () => Promise<unknown>) {
     }
   };
   return { submit, busy, error };
-}
-
-export function LoginForm({ title, hint, onLogin }: { title: string; hint?: string; onLogin: (login: string, password: string) => Promise<unknown> }) {
-  const [login, setLogin] = useState('');
-  const [password, setPassword] = useState('');
-  const { submit, busy, error } = useSubmit(() => onLogin(login.trim(), password));
-  return (
-    <form onSubmit={submit} className="mx-auto w-full max-w-sm space-y-4 text-left text-ink">
-      <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-      <Label text="Přihlašovací jméno">
-        <input className="field" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" autoCapitalize="none" required />
-      </Label>
-      <Label text="Heslo">
-        <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-      </Label>
-      <ErrorBox text={error} />
-      <button className="btn-brand w-full text-lg" disabled={busy}>Přihlásit</button>
-      {hint && <p className="text-sm text-dim">{hint}</p>}
-    </form>
-  );
 }
 
 export function Clock() {

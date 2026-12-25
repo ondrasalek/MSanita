@@ -1,4 +1,4 @@
-use crate::{App, AppState, Error, Res, auth, auth::Dispatcher, notify, notify::To};
+use crate::{App, AppState, Error, Res, audit::{self, About}, auth, auth::Dispatcher, notify, notify::To};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -23,7 +23,10 @@ pub async fn overview(Dispatcher(me): Dispatcher, State(app): State<AppState>) -
         &app,
         "select json_build_object(
           'vehicles', (select coalesce(json_agg(v order by v.plate), '[]') from vehicles v),
-          'users', (select coalesce(json_agg(u order by u.name), '[]') from (select id, login, name, role, active from users) u),
+          'users', (select coalesce(json_agg(u order by u.name), '[]') from (select id, login, name, role, active, totp_secret is not null as totp,
+            (select count(*) from passkeys where user_id = users.id) as passkeys,
+            (select count(*) from sessions where user_id = users.id and stage = 'full' and revoked_at is null and expires_at > now()) as devices,
+            (select max(last_seen_at) from sessions where user_id = users.id and stage = 'full' and revoked_at is null) as last_seen_at from users) u),
           'places', (select coalesce(json_agg(p order by p.name), '[]') from places p),
           'live', (select coalesce(json_agg(l order by l.plate), '[]') from (
             select s.*, p.at as pos_at, p.lat, p.lon, p.speed from shift_full s
@@ -45,7 +48,8 @@ pub struct Day {
 }
 
 /// Převozy a směny jednoho dne. U směn jsou i převozy, které spadají na jiný den (směna přes půlnoc).
-pub async fn day(_: Dispatcher, State(app): State<AppState>, Query(q): Query<Day>) -> Res<Json<Value>> {
+pub async fn day(Dispatcher(me): Dispatcher, State(app): State<AppState>, Query(q): Query<Day>) -> Res<Json<Value>> {
+    audit::view(&app.db, &me, audit::VIEW_DAY, About { day: Some(&q.day), ..About::default() }).await?;
     json_query(
         &app,
         "with day_shifts as (select * from shift_full s where (s.started_at at time zone 'Europe/Prague')::date = $1::text::date)
@@ -76,6 +80,7 @@ fn driver_id(body: &Value) -> Result<Option<Uuid>, Error> {
 
 #[derive(sqlx::FromRow)]
 struct Brief {
+    id: Uuid,
     driver_id: Option<Uuid>,
     day: String,
     label: String,
@@ -88,6 +93,10 @@ async fn notify_driver(app: &AppState, driver: Option<Uuid>, title: &'static str
     Ok(())
 }
 
+async fn log(app: &AppState, me: &auth::User, action: &str, t: &Brief) -> Result<(), sqlx::Error> {
+    audit::write(&app.db, me, action, About { transport: Some(t.id), day: Some(&t.day), ..About::default() }).await
+}
+
 pub async fn create_transport(Dispatcher(me): Dispatcher, State(app): State<AppState>, Json(body): Json<Value>) -> Res<StatusCode> {
     let driver = driver_id(&body)?;
     check_driver(&app, driver).await?;
@@ -97,13 +106,14 @@ pub async fn create_transport(Dispatcher(me): Dispatcher, State(app): State<AppS
         select x.*, $2, $3 from jsonb_to_record($1) as x(day date, pickup time, arrive_by time,
           from_name text, from_lat float8, from_lon float8, to_name text, to_lat float8, to_lon float8,
           patient text, phone text, insurer text, mobility text, oxygen bool, escorts int, note text)
-        returning driver_id, day::text, to_char(day, 'FMDD. FMMM. ') || to_char(pickup, 'HH24:MI ') || from_name || ' → ' || to_name as label",
+        returning id, driver_id, day::text, to_char(day, 'FMDD. FMMM. ') || to_char(pickup, 'HH24:MI ') || from_name || ' → ' || to_name as label",
     )
     .bind(&body)
     .bind(driver)
     .bind(me.id)
     .fetch_one(&app.db)
     .await?;
+    log(&app, &me, "Založení převozu", &t).await?;
     notify_driver(&app, driver, "Nový převoz", &t).await?;
     app.changed(To::Dispatch, "all");
     app.changed(To::Drivers, "all");
@@ -113,7 +123,7 @@ pub async fn create_transport(Dispatcher(me): Dispatcher, State(app): State<AppS
 /// Zamkne převoz a ověří, že ho mezitím nezměnil jiný dispečer. Vrací, jestli už pacienta někdo veze nebo odvezl.
 async fn lock(tx: &mut sqlx::PgConnection, id: Uuid, version: i32) -> Result<(Brief, bool), Error> {
     let old: Option<Brief> = sqlx::query_as(
-        "select driver_id, day::text, to_char(day, 'FMDD. FMMM. ') || to_char(pickup, 'HH24:MI ') || from_name || ' → ' || to_name as label
+        "select id, driver_id, day::text, to_char(day, 'FMDD. FMMM. ') || to_char(pickup, 'HH24:MI ') || from_name || ' → ' || to_name as label
         from transports where id = $1 and version = $2 and cancelled_at is null for update",
     )
     .bind(id)
@@ -153,7 +163,7 @@ pub async fn update_transport(
           from_name text, from_lat float8, from_lon float8, to_name text, to_lat float8, to_lon float8,
           patient text, phone text, insurer text, mobility text, oxygen bool, escorts int, note text)
         where t.id = $1
-        returning t.driver_id, t.day::text, to_char(t.day, 'FMDD. FMMM. ') || to_char(t.pickup, 'HH24:MI ') || t.from_name || ' → ' || t.to_name as label",
+        returning t.id, t.driver_id, t.day::text, to_char(t.day, 'FMDD. FMMM. ') || to_char(t.pickup, 'HH24:MI ') || t.from_name || ' → ' || t.to_name as label",
     )
     .bind(id)
     .bind(&body)
@@ -162,6 +172,7 @@ pub async fn update_transport(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    log(&app, &me, if reassigned { "Změna převozu a řidiče" } else { "Změna převozu" }, &new).await?;
     if reassigned {
         notify_driver(&app, old.driver_id, "Převoz odebrán", &old).await?;
         notify_driver(&app, driver, "Nový převoz", &new).await?;
@@ -185,6 +196,7 @@ pub async fn cancel_transport(Dispatcher(me): Dispatcher, State(app): State<AppS
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    log(&app, &me, "Zrušení převozu", &old).await?;
     notify_driver(&app, old.driver_id, "Převoz zrušen", &old).await?;
     app.changed(To::Dispatch, "all");
     app.changed(To::Drivers, "all");
@@ -212,6 +224,7 @@ pub async fn close_shift(Dispatcher(me): Dispatcher, State(app): State<AppState>
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    audit::write(&app.db, &me, "Uzavření směny řidiče", About::default()).await?;
     app.changed(To::Dispatch, "all");
     app.changed(To::Drivers, "all");
     Ok(StatusCode::NO_CONTENT)
@@ -313,8 +326,7 @@ pub async fn save_user(Dispatcher(me): Dispatcher, State(app): State<AppState>, 
             .await?;
         // Nové heslo nebo vypnutí účtu odhlásí všechna zařízení (ztracený tablet).
         if hash.is_some() || !u.active {
-            sqlx::query("delete from sessions where user_id = $1").bind(id).execute(&mut *tx).await?;
-            sqlx::query("delete from push_subscriptions where user_id = $1").bind(id).execute(&mut *tx).await?;
+            auth::revoke_all(&mut tx, id).await?;
         }
     } else {
         sqlx::query("insert into users (login, name, role, active, password_hash) values ($1, $2, $3, $4, $5)")
@@ -327,6 +339,43 @@ pub async fn save_user(Dispatcher(me): Dispatcher, State(app): State<AppState>, 
             .await?;
     }
     tx.commit().await?;
+    let what = if u.id.is_none() { "založení" } else if !u.active { "vypnutý účet" } else if hash.is_some() { "nové heslo" } else { "úprava" };
+    audit::write(&app.db, &me, "Změna uživatele", About { detail: &format!("{}: {what}", u.name), ..About::default() }).await?;
     app.changed(To::Dispatch, "all");
+    app.changed(To::Drivers, "all"); // odhlášené zařízení se to dozví hned
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn user_name(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<String, Error> {
+    let name = sqlx::query_scalar("select name from users where id = $1").bind(id).fetch_optional(tx).await?;
+    name.ok_or(Error::Status(StatusCode::NOT_FOUND, "Uživatel neexistuje."))
+}
+
+/// Odhlášení na dálku ze všech zařízení.
+pub async fn logout_user(Dispatcher(me): Dispatcher, State(app): State<AppState>, Path(id): Path<Uuid>) -> Res<StatusCode> {
+    let mut tx = app.db.begin().await?;
+    let name = user_name(&mut tx, id).await?;
+    auth::revoke_all(&mut tx, id).await?;
+    tx.commit().await?;
+    audit::write(&app.db, &me, "Odhlášení na dálku", About { detail: &name, ..About::default() }).await?;
+    app.changed(To::Dispatch, "all");
+    app.changed(To::Drivers, "all");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Pro ztracený telefon s klíčem i kódy. Při dalším přihlášení si uživatel nastaví nové.
+pub async fn reset_second(Dispatcher(me): Dispatcher, State(app): State<AppState>, Path(id): Path<Uuid>) -> Res<StatusCode> {
+    if id == me.id {
+        return Err(Error::Status(StatusCode::BAD_REQUEST, "Vlastní druhé ověření změňte v Zabezpečení."));
+    }
+    let mut tx = app.db.begin().await?;
+    let name = user_name(&mut tx, id).await?;
+    sqlx::query("delete from passkeys where user_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("update users set totp_secret = null, totp_pending = null where id = $1").bind(id).execute(&mut *tx).await?;
+    auth::revoke_all(&mut tx, id).await?;
+    tx.commit().await?;
+    audit::write(&app.db, &me, "Zrušení druhého ověření", About { detail: &name, ..About::default() }).await?;
+    app.changed(To::Dispatch, "all");
+    app.changed(To::Drivers, "all");
     Ok(StatusCode::NO_CONTENT)
 }

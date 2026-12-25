@@ -1,4 +1,4 @@
-import { Ambulance, Bell, BookOpenText, CheckCheck, LayoutDashboard, LogOut, Map as MapIcon, Plus, Printer, Route, Send, Settings2, Table2, UserRoundX } from 'lucide-react';
+import { Ambulance, Bell, BookOpenText, CheckCheck, LayoutDashboard, LockKeyhole, LogOut, Map as MapIcon, Plus, Printer, Route, ScrollText, Send, Settings2, Table2, UserRoundX } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, client } from '../../shared/api.ts';
@@ -7,13 +7,15 @@ import { MapView, remoteMap, type Pin } from '../../shared/map.tsx';
 import '../../shared/style.css';
 import { ago, czDay, hm, pragueDay } from '../../shared/time.ts';
 import { details, type MapInfo, type Note, type Place, type Shift, type Transport, type Vehicle } from '../../shared/types.ts';
-import { Clock, DayPicker, ErrorBox, Label, LogbookTable, LoginForm, Logo, Modal, StatusChip, useSubmit, Welcome } from '../../shared/ui.tsx';
+import { Clock, DayPicker, ErrorBox, Label, LogbookTable, Logo, Modal, StatusChip, useSubmit, Welcome } from '../../shared/ui.tsx';
+import { LoginForm, Security } from '../../shared/security.tsx';
 import { Admin } from './Admin.tsx';
+import { AuditPage } from './Audit.tsx';
 import { TransportForm } from './TransportForm.tsx';
 
 export const api = client('dispecink');
 
-export interface User { id: string; login: string; name: string; role: 'ridic' | 'dispecink'; active: boolean }
+export interface User { id: string; login: string; name: string; role: 'ridic' | 'dispecink'; active: boolean; totp: boolean; passkeys: number; devices: number; last_seen_at: string | null }
 type Live = Shift & { pos_at: string | null; lat: number | null; lon: number | null; speed: number | null };
 export interface Overview {
   me: { id: string; name: string };
@@ -81,7 +83,7 @@ function useData(day: string) {
   return { overview, days, login, online, load };
 }
 
-const PAGES = { overview: ['Přehled', LayoutDashboard], transports: ['Převozy', Route], logbook: ['Kniha jízd', BookOpenText], admin: ['Správa', Settings2] } as const;
+const PAGES = { overview: ['Přehled', LayoutDashboard], transports: ['Převozy', Route], logbook: ['Kniha jízd', BookOpenText], admin: ['Správa', Settings2], audit: ['Protokol', ScrollText] } as const;
 type Page = keyof typeof PAGES;
 
 function App() {
@@ -91,11 +93,12 @@ function App() {
   const [form, setForm] = useState<Transport | 'new' | null>(null);
   const [bell, setBell] = useState(false);
   const [message, setMessage] = useState(false);
+  const [security, setSecurity] = useState(false);
 
   if (login) {
     return (
       <Welcome claim="Každá sanita, každý převoz, na jedné mapě.">
-        <LoginForm title="Přihlášení dispečinku" onLogin={(name, password) => api('login', { login: name, password }).then(() => load())} />
+        <LoginForm title="Přihlášení dispečinku" api={api} onDone={() => load()} />
       </Welcome>
     );
   }
@@ -118,6 +121,7 @@ function App() {
         </nav>
         <div className="flex gap-1 lg:mt-auto lg:flex-col">
           <button className="btn justify-start px-4 text-slate-200 hover:bg-ink-2" onClick={() => setMessage(true)}><Send size={20} /> Zpráva řidičům</button>
+          <button className="btn justify-start px-4 text-slate-200 hover:bg-ink-2" onClick={() => setSecurity(true)}><LockKeyhole size={20} /> Zabezpečení</button>
           <button className="btn justify-start px-4 text-slate-200 hover:bg-ink-2" title={overview.me.name} onClick={() => api('logout', {}).then(() => location.reload())}><LogOut size={20} /> Odhlásit</button>
         </div>
       </aside>
@@ -143,10 +147,12 @@ function App() {
         )}
         {page === 'logbook' && <LogbookPage day={day} setDay={setDay} data={shown} />}
         {page === 'admin' && <Admin data={overview} onSaved={load} />}
+        {page === 'audit' && <AuditPage users={overview.users} />}
       </main>
       </div>
 
       {form && <TransportForm transport={form === 'new' ? null : form} day={page === 'transports' ? day : pragueDay()} data={overview} transports={Object.values(days).flatMap((d) => d.transports)} onClose={() => setForm(null)} onSaved={load} />}
+      {security && <Modal title={overview.me.name} onClose={() => { setSecurity(false); void load(); }}><Security api={api} /></Modal>}
       {message && <MessageForm data={overview} onClose={() => setMessage(false)} />}
       {bell && (
         <Modal title="Oznámení" onClose={() => { setBell(false); if (unread) void api('notifications/read', {}).then(() => load()); }}>

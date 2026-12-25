@@ -1,0 +1,5 @@
+FROM protomaps/go-pmtiles AS pmtiles
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=pmtiles /go-pmtiles /usr/local/bin/pmtiles
+CMD ["sh", "-c", "set -eu; f=/map/$MAP_VERSION; [ -f $f.pmtiles ] && exit 0; pmtiles extract https://build.protomaps.com/$MAP_VERSION.pmtiles $f.tmp --bbox=${BBOX:-16.45,49.05,18.05,49.70} --maxzoom=15; mv $f.tmp $f.pmtiles; chmod 644 $f.pmtiles"]

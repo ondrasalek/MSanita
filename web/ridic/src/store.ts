@@ -29,6 +29,8 @@ export interface State {
   online: boolean;
   /** Přihlášení vypršelo. Záznamy zůstávají v zařízení a odešlou se po novém přihlášení. */
   loginNeeded: boolean;
+  /** Odhlásil ho dispečink, ne řidič. */
+  revoked: boolean;
   position: Position | null;
   gps: 'waiting' | 'ok' | 'coarse' | 'denied';
   map: { version: string; source: string } | null;
@@ -37,7 +39,7 @@ export interface State {
 }
 
 let state: State = {
-  phase: 'loading', error: '', data: null, local: [], online: false, loginNeeded: false,
+  phase: 'loading', error: '', data: null, local: [], online: false, loginNeeded: false, revoked: false,
   position: null, gps: 'waiting', map: null, mapProgress: null, mapError: '',
 };
 const listeners = new Set<() => void>();
@@ -177,7 +179,8 @@ async function run(pull: boolean) {
     set({ online: true, loginNeeded: false });
     listen();
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) set({ online: true, loginNeeded: true });
+    if (e instanceof ApiError && e.revoked) await revoked();
+    else if (e instanceof ApiError && e.status === 401) set({ online: true, loginNeeded: true });
     else {
       set({ online: false });
       if (!(e instanceof TypeError || e instanceof DOMException)) console.error(e);
@@ -200,9 +203,11 @@ function listen() {
 
 // ---------- Přihlášení ----------
 
-export async function login(name: string, password: string) {
-  const me = await api<{ id: string; name: string }>('login', { login: name, password });
-  const previous = state.data?.me;
+type Me = Snapshot['me'];
+
+/** Volá se po úplném přihlášení. */
+export async function signedIn(me: Me) {
+  const previous = state.data?.me ?? (await getKv<Me>('owner'));
   if (previous && previous.id !== me.id) {
     const [{ n }] = await sql<{ n: number }>('select count(*) n from events where state = 0');
     if (n > 0) {
@@ -211,21 +216,34 @@ export async function login(name: string, password: string) {
     }
     await wipe();
   }
+  set({ revoked: false });
   await sync();
 }
+
+/** Odhlášení na dálku: údaje o pacientech pryč, neodeslané záznamy jízd počkají na téhož řidiče. */
+async function revoked() {
+  if (!state.data) return;
+  closeStream();
+  await batch([setKv('owner', state.data.me), ["delete from kv where key = 'snapshot'"], ['delete from positions'], ['delete from events where state <> 0']]);
+  set({ data: null, loginNeeded: false, revoked: true, position: null });
+}
+
+const closeStream = () => {
+  stream?.close();
+  stream = null;
+};
 
 /** Odhlášení smaže ze zařízení údaje o pacientech. Mapa zůstává. */
 export async function logout() {
   await api('logout', {});
-  stream?.close();
-  stream = null;
+  closeStream();
   const subscription = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
   await subscription?.unsubscribe();
   await wipe();
 }
 
 const wipe = async () => {
-  await batch([['delete from events'], ['delete from positions'], ["delete from kv where key = 'snapshot'"]]);
+  await batch([['delete from events'], ['delete from positions'], ["delete from kv where key in ('snapshot', 'owner')"]]);
   set({ data: null, local: [], loginNeeded: false, position: null });
 };
 

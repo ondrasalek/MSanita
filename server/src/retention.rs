@@ -10,12 +10,12 @@ fn days(key: &str) -> Result<Option<i32>, String> {
 }
 
 pub fn start(db: PgPool) -> Result<(), String> {
-    let (positions, patients) = (days("KEEP_POSITIONS_DAYS")?, days("KEEP_PATIENTS_DAYS")?);
+    let (positions, patients, audit) = (days("KEEP_POSITIONS_DAYS")?, days("KEEP_PATIENTS_DAYS")?, days("KEEP_AUDIT_DAYS")?);
     tokio::spawn(async move {
         let mut hourly = tokio::time::interval(Duration::from_secs(3600));
         loop {
             hourly.tick().await;
-            if let Err(e) = clean(&db, positions, patients).await {
+            if let Err(e) = clean(&db, positions, patients, audit).await {
                 tracing::error!("mazání starých údajů: {e}");
             }
         }
@@ -23,9 +23,12 @@ pub fn start(db: PgPool) -> Result<(), String> {
     Ok(())
 }
 
-async fn clean(db: &PgPool, positions: Option<i32>, patients: Option<i32>) -> sqlx::Result<()> {
+async fn clean(db: &PgPool, positions: Option<i32>, patients: Option<i32>, audit: Option<i32>) -> sqlx::Result<()> {
     if let Some(days) = positions {
         sqlx::query("delete from positions where at < now() - make_interval(days => $1)").bind(days).execute(db).await?;
+    }
+    if let Some(days) = audit {
+        sqlx::query("delete from audit where at < now() - make_interval(days => $1)").bind(days).execute(db).await?;
     }
     let Some(days) = patients else { return Ok(()) };
     let mut tx = db.begin().await?;
