@@ -1,17 +1,6 @@
 # Veřejné nasazení přes Coolify. Na rozdíl od compose.yml bez ukázkových účtů a bez otevřených portů.
+# Databáze je samostatná služba v Coolify, aby ji uměl zálohovat do S3 na jiný server.
 services:
-  db:
-    image: postgres:18-alpine
-    environment:
-      POSTGRES_USER: sanita
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
-      POSTGRES_DB: sanita
-    volumes: ["db:/var/lib/postgresql"]
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sanita"]
-      interval: 5s
-      retries: 20
   # Stáhne mapu, jen když ve svazku chybí, a skončí. Aplikace na ni nečeká.
   map:
     build: { context: ., dockerfile: Dockerfile.map }
@@ -21,10 +10,8 @@ services:
     restart: "no"
   app:
     build: .
-    depends_on:
-      db: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgres://sanita:${DB_PASSWORD:?}@db:5432/sanita
+      DATABASE_URL: ${DATABASE_URL:?}
       PUBLIC_URL: ${PUBLIC_URL:?}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
@@ -43,5 +30,4 @@ services:
       interval: 10s
       retries: 6
 volumes:
-  db:
   map:

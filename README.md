@@ -77,7 +77,7 @@ Pro veřejný provoz je `compose.coolify.yml` (Coolify nebo jakýkoli Docker Com
 ```sh
 PUBLIC_URL=https://sanita.example.cz   # vážou se na ni přístupové klíče, později neměnit
 ADMIN_PASSWORD=…          # alespoň 12 znaků, účet admin
-DB_PASSWORD=…             # jen písmena a číslice, je součástí adresy databáze
+DATABASE_URL=postgres://… # samostatný Postgres 17+, v Coolify s denní zálohou do S3 na jiný server
 MAP_VERSION=20261224      # čerstvé datum z https://maps.protomaps.com/builds/, starší se mažou
 VAPID_SUBJECT=mailto:…    # kontakt pro push služby
 KEEP_POSITIONS_DAYS=30    # mazání poloh
