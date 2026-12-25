@@ -6,7 +6,8 @@
   "scripts": {
     "dev:ridic": "vite ridic",
     "dev:dispecink": "vite dispecink",
-    "build": "tsc && vite build ridic && vite build dispecink",
+    "dev:sprava": "vite sprava",
+    "build": "tsc && vite build ridic && vite build dispecink && vite build sprava",
     "test": "node --test shared/*.test.ts",
     "e2e": "playwright test"
   },

@@ -10,6 +10,7 @@ Webová aplikace pro zdravotnickou dopravní službu: dispečink plánuje převo
 
 - **Řidič** `/ridic/`: PWA pro tablet nebo telefon. Převozy, Výjezd/Příjezd, kniha jízd, GPS, mapa bez signálu.
 - **Dispečink** `/dispecink/`: sanity na mapě i v tabulce, zadávání převozů, knihy jízd, zprávy řidičům, archiv s exportem, protokol přístupů, správa.
+- **Správa firem** `/sprava/`: víc firem v jedné instalaci, pro provozovatele.
 
 ## Spuštění
 
@@ -58,6 +59,7 @@ mapa PMTiles v OPFS             ◄──  /map (Range) ─┘             ◄�
 - Každý záznam řidiče se nejdřív uloží do SQLite v zařízení a má vlastní UUID, opakované odeslání nic nezdvojí.
 - Když dispečer zruší nebo přeřadí převoz, který už řidič bez signálu veze, záznam se přijme a dispečink dostane upozornění.
 - Kniha jízd se počítá z událostí (`web/shared/logbook.ts`) mezi stavy tachometru. Platí tachometr potvrzený řidičem, GPS jen předvyplňuje.
+- Každá firma má v Postgresu vlastní schéma (`firma_kod`) a server pro ni vlastní připojení, které jiné schéma nevidí (`server/src/companies.rs`). Účty dalších firem se přihlašují s příponou: `jan@kod`. Migrace běží při startu pro každou firmu.
 - Každý pacient má kartu s ID (`P1001`) a každá cesta číslo (`C1001`). Společná cesta je víc převozů se stejným číslem, každý pacient má vlastní stav i pojišťovnu, řidič klepne jednou.
 - Ukládají se přesné časy, na 5 minut nahoru se zaokrouhluje jen zobrazení.
 - Nová mapa: `scripts/map.sh RRRRMMDD` (datum z https://maps.protomaps.com/builds/). Aplikace ji sama nabídne.
@@ -77,7 +79,8 @@ Pro veřejný provoz je `compose.coolify.yml` (Coolify nebo jakýkoli Docker Com
 
 ```sh
 PUBLIC_URL=https://sanita.example.cz   # vážou se na ni přístupové klíče, později neměnit
-ADMIN_PASSWORD=…          # alespoň 12 znaků, účet admin
+ADMIN_PASSWORD=…          # alespoň 12 znaků, účet admin (dispečer hlavní firmy)
+OPERATOR_PASSWORD=…       # alespoň 12 znaků, účet spravce pro /sprava/, bez něj je panel nepřístupný
 DATABASE_URL=postgres://… # samostatný Postgres 17+, v Coolify s denní zálohou do S3 na jiný server
 MAP_VERSION=20261224      # čerstvé datum z https://maps.protomaps.com/builds/, starší se mažou
 VAPID_SUBJECT=mailto:…    # kontakt pro push služby

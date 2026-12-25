@@ -39,6 +39,7 @@ pub async fn overview(Dispatcher(me): Dispatcher, State(app): State<AppState>) -
     .await?;
     data["me"] = json!({ "id": me.id, "name": me.name });
     data["map"] = app.map_manifest();
+    data["company"] = json!({ "code": app.code, "name": app.company.read().unwrap().0 });
     Ok(Json(data))
 }
 
@@ -385,6 +386,12 @@ pub async fn save_user(Dispatcher(me): Dispatcher, State(app): State<AppState>, 
     let bad = |reason| Err(Error::Status(StatusCode::BAD_REQUEST, reason));
     if (u.id.is_none() || !u.password.is_empty()) && u.password.chars().count() < auth::MIN_PASSWORD {
         return bad("Heslo musí mít alespoň 12 znaků.");
+    }
+    if u.login.contains('@') {
+        return bad("Přihlašovací jméno nesmí obsahovat zavináč, odděluje kód firmy.");
+    }
+    if !matches!(u.role.as_str(), "ridic" | "dispecink") {
+        return bad("Neplatná role.");
     }
     if u.id == Some(me.id) && (!u.active || u.role != "dispecink") {
         return bad("Vlastní účet nejde vypnout ani převést na řidiče.");

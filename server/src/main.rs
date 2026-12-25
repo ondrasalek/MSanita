@@ -1,6 +1,8 @@
+mod api;
 mod archive;
 mod audit;
 mod auth;
+mod companies;
 mod dispatch;
 mod driver;
 mod notify;
@@ -9,21 +11,23 @@ mod second;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State},
+    extract::DefaultBodyLimit,
     http::{HeaderValue, Request, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
-    routing::{delete, get, post, put},
+    routing::get,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use companies::Companies;
 use notify::To;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use std::{
     collections::HashMap,
     env, fmt,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    str::FromStr,
+    sync::{Arc, Mutex, RwLock},
     time::Instant,
 };
 use tokio::sync::broadcast;
@@ -32,14 +36,17 @@ use tower_http::{compression::CompressionLayer, services::ServeDir};
 pub struct App {
     db: PgPool,
     changes: broadcast::Sender<(To, &'static str)>,
-    login_failures: Mutex<HashMap<String, (u32, Instant)>>,
+    /// Kód a jméno firmy, viz `companies`.
+    code: String,
+    company: RwLock<(String, bool)>,
+    login_failures: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
     dummy_hash: String,
     cookie_secure: bool,
     /// Server je za proxy, která doplňuje X-Forwarded-For.
     trust_proxy: bool,
     require_2fa: bool,
     webauthn: webauthn_rs::Webauthn,
-    ceremonies: Mutex<second::Ceremonies>,
+    ceremonies: Arc<Mutex<second::Ceremonies>>,
     vapid_private: String,
     vapid_public: String,
     vapid_subject: String,
@@ -49,6 +56,36 @@ pub type AppState = Arc<App>;
 pub type Res<T> = Result<T, Error>;
 
 impl App {
+    /// Kopie společného nastavení s vlastním kanálem změn. Počítadla pokusů a rozpracovaná ověření zůstávají sdílená.
+    fn fresh(&self) -> Self {
+        Self {
+            db: self.db.clone(),
+            changes: broadcast::channel(256).0,
+            code: String::new(),
+            company: RwLock::new((String::new(), true)),
+            login_failures: self.login_failures.clone(),
+            dummy_hash: self.dummy_hash.clone(),
+            cookie_secure: self.cookie_secure,
+            trust_proxy: self.trust_proxy,
+            require_2fa: self.require_2fa,
+            webauthn: self.webauthn.clone(),
+            ceremonies: self.ceremonies.clone(),
+            vapid_private: self.vapid_private.clone(),
+            vapid_public: self.vapid_public.clone(),
+            vapid_subject: self.vapid_subject.clone(),
+            map_dir: self.map_dir.clone(),
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.company.read().unwrap().1
+    }
+
+    /// Jméno, kterým se účet přihlašuje, mimo původní firmu s příponou.
+    fn full_login(&self, login: &str) -> String {
+        if self.code.is_empty() { login.into() } else { format!("{login}@{}", self.code) }
+    }
+
     fn changed(&self, to: To, what: &'static str) {
         let _ = self.changes.send((to, what)); // chyba = nikdo neposlouchá
     }
@@ -112,14 +149,14 @@ impl IntoResponse for Error {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt::init();
     let var = |key: &str, default: &str| env::var(key).unwrap_or_else(|_| default.into());
 
-    let db = PgPool::connect(&env::var("DATABASE_URL").map_err(|_| "Chybí DATABASE_URL, viz .env.example")?).await?;
+    let options = PgConnectOptions::from_str(&env::var("DATABASE_URL").map_err(|_| "Chybí DATABASE_URL, viz .env.example")?)?;
+    let db = PgPool::connect_with(options.clone()).await?;
     sqlx::migrate!().run(&db).await?;
-    first_run(&db).await?;
 
     let (vapid_private,): (String,) = {
         let mut key = [0u8; 32];
@@ -135,64 +172,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let webauthn = webauthn_rs::WebauthnBuilder::new(origin.host_str().ok_or("PUBLIC_URL nemá doménu")?, &origin)?.rp_name("MSANITA").build()?;
     let map_dir = PathBuf::from(var("MAP_DIR", "../data/map"));
     let web = PathBuf::from(var("WEB_DIR", "../web/dist"));
-    let app: AppState = Arc::new(App {
+    let base = App {
         db,
+        code: String::new(),
+        company: RwLock::new((String::new(), true)),
         changes: broadcast::channel(256).0,
-        login_failures: Mutex::default(),
+        login_failures: Arc::default(),
         dummy_hash: auth::hash("dummy"),
         cookie_secure: var("COOKIE_SECURE", "1") != "0",
         trust_proxy: var("TRUST_PROXY", "0") == "1",
         require_2fa: var("REQUIRE_2FA", "1") != "0",
         webauthn,
-        ceremonies: Mutex::default(),
+        ceremonies: Arc::default(),
         vapid_private,
         vapid_public,
         vapid_subject: var("VAPID_SUBJECT", "mailto:admin@example.com"),
         map_dir: map_dir.clone(),
-    });
-
-    retention::start(app.db.clone())?;
-
-    let ridic = Router::new()
-        .merge(account(auth::DRIVER))
-        .route("/snapshot", get(driver::snapshot))
-        .route("/sync", post(driver::sync))
-        .route("/notifications/read", post(driver::read_notifications))
-        .route("/push", post(notify::subscribe))
-        .route("/stream", get(async |_: auth::Driver, State(app): State<AppState>| notify::stream(&app, To::Drivers)));
-    let dispecink = Router::new()
-        .merge(account(auth::DISPATCH))
-        .route("/overview", get(dispatch::overview))
-        .route("/day", get(dispatch::day))
-        .route("/transports", post(dispatch::create_transports))
-        .route("/transports/{id}/{version}", put(dispatch::update_transport).delete(dispatch::cancel_transport))
-        .route("/shifts/{id}/close", post(dispatch::close_shift))
-        .route("/messages", post(dispatch::message))
-        .route("/notifications/read", post(dispatch::read_notifications))
-        .route("/vehicles", post(dispatch::save_vehicle))
-        .route("/places", post(dispatch::save_place))
-        .route("/places/{id}", delete(dispatch::delete_place))
-        .route("/users", post(dispatch::save_user))
-        .route("/users/{id}/logout", post(dispatch::logout_user))
-        .route("/users/{id}/reset", post(dispatch::reset_second))
-        .route("/audit", get(audit::list))
-        .route("/archive", get(archive::list))
-        .route("/archive.csv", get(archive::export))
-        .route("/patients", get(archive::patients))
-        .route("/stream", get(async |_: auth::Dispatcher, State(app): State<AppState>| notify::stream(&app, To::Dispatch)));
+    };
+    let companies = Companies::open(options, base).await?;
+    first_run(&companies.main_db()).await?;
+    first_operator(companies.operator_db()).await?;
 
     let router = Router::new()
-        .nest("/api/ridic", ridic)
-        .nest("/api/dispecink", dispecink)
+        // Ne `/api/{*path}`: zachycený parametr by se přimíchal k parametrům cest uvnitř firmy.
+        .fallback(companies::dispatch)
         .route("/", get(async || Redirect::temporary("/dispecink/")))
         .nest_service("/ridic", ServeDir::new(web.join("ridic")))
         .nest_service("/dispecink", ServeDir::new(web.join("dispecink")))
+        .nest_service("/sprava", ServeDir::new(web.join("sprava")))
         .layer(CompressionLayer::new())
         // Mapa se čte po částech (Range), komprese by rozbila rozsahy.
         .nest_service("/map", ServeDir::new(map_dir))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(middleware::from_fn(headers))
-        .with_state(app);
+        .with_state(companies);
 
     let addr = var("BIND", "127.0.0.1:8787");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -201,23 +214,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Přihlášení a druhé ověření, stejné pro obě aplikace.
-fn account(role: auth::Role) -> Router<AppState> {
-    Router::new()
-        .route("/login", post(move |s, h, b| auth::login(role, s, h, b)))
-        .route("/login/totp", post(move |s, h, b| second::login_totp(role, s, h, b)))
-        .route("/login/passkey/start", post(second::passkey_start))
-        .route("/login/passkey", post(move |s, h, b| second::passkey_finish(role, s, h, b)))
-        .route("/logout", post(move |s, h| auth::logout(role, s, h)))
-        .route("/security", get(move |s, h| second::overview(role, s, h)))
-        .route("/security/totp/start", post(move |s, h, b| second::totp_start(role, s, h, b)))
-        .route("/security/totp", post(move |s, h, b| second::totp_finish(role, s, h, b)))
-        .route("/security/passkey/start", post(move |s, h, b| second::register_start(role, s, h, b)))
-        .route("/security/passkey", post(move |s, h, b| second::register_finish(role, s, h, b)))
-        .route("/security/remove", post(move |s, h, b| second::remove(role, s, h, b)))
-}
-
-async fn first_run(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+async fn first_run(db: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if sqlx::query_scalar("select exists(select 1 from users)").fetch_one(db).await? {
         return Ok(());
     }
@@ -242,6 +239,23 @@ async fn first_run(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
         }
         add("admin", "Správce", "dispecink", &password).await?;
     }
+    Ok(())
+}
+
+/// Účet do správcovského panelu. Bez hesla v nastavení nevznikne a panel zůstane nepřístupný.
+async fn first_operator(db: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut password = env::var("OPERATOR_PASSWORD").unwrap_or_default();
+    if password.is_empty() && env::var("DEMO_DATA").is_ok_and(|v| v == "1") && env::var("ADMIN_PASSWORD").unwrap_or_default().is_empty() {
+        password = "demo1234".into();
+    } else if password.is_empty() {
+        return Ok(());
+    } else if password.chars().count() < auth::MIN_PASSWORD {
+        return Err("OPERATOR_PASSWORD musí mít alespoň 12 znaků.".into());
+    }
+    sqlx::query("insert into users (login, name, role, password_hash) select 'spravce', 'Provozovatel', 'spravce', $1 where not exists(select 1 from users)")
+        .bind(auth::hash(&password))
+        .execute(db)
+        .await?;
     Ok(())
 }
 

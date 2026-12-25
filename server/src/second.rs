@@ -106,6 +106,9 @@ pub async fn passkey_finish(role: Role, State(app): State<AppState>, headers: He
     if !result.user_verified() {
         return Err(BAD_KEY);
     }
+    if !app.enabled() {
+        return Err(crate::auth::DISABLED);
+    }
     if user_role != role.0 {
         return Err(Error::Status(StatusCode::FORBIDDEN, "Tento účet patří do druhé aplikace."));
     }
@@ -173,7 +176,7 @@ pub async fn totp_start(role: Role, State(app): State<AppState>, headers: Header
     let secret = Secret::generate().to_base32();
     let login: String =
         sqlx::query_scalar("update users set totp_pending = $2 where id = $1 returning login").bind(user.id).bind(&secret).fetch_one(&app.db).await?;
-    let totp = totp(&secret, &login)?;
+    let totp = totp(&secret, &app.full_login(&login))?;
     let failed = |_| Error::Status(StatusCode::INTERNAL_SERVER_ERROR, "Kód QR se nepodařilo vytvořit.");
     Ok(Json(json!({ "secret": secret, "url": totp.to_url().map_err(failed)?, "qr": totp.to_qr_base64().map_err(failed)? })))
 }
@@ -192,7 +195,7 @@ pub async fn register_start(role: Role, State(app): State<AppState>, headers: He
     let user = confirmed(&app, role, &headers, body.password).await?;
     let login: String = sqlx::query_scalar("select login from users where id = $1").bind(user.id).fetch_one(&app.db).await?;
     let known: Vec<CredentialID> = sqlx::query_scalar("select id from passkeys where user_id = $1").bind(user.id).fetch_all(&app.db).await?;
-    let (options, state) = app.webauthn.start_passkey_registration(user.id, &login, &user.name, Some(known)).map_err(webauthn_error)?;
+    let (options, state) = app.webauthn.start_passkey_registration(user.id, &app.full_login(&login), &user.name, Some(known)).map_err(webauthn_error)?;
     let id = app.ceremonies.lock().unwrap().put(Ceremony::Register(user.id, state))?;
     Ok(Json(json!({ "id": id, "options": options.public_key })))
 }
@@ -234,7 +237,7 @@ pub async fn remove(role: Role, State(app): State<AppState>, headers: HeaderMap,
         let keys: i64 = sqlx::query_scalar("select count(*) from passkeys where user_id = $1").bind(user.id).fetch_one(&mut *tx).await?;
         keys + i64::from(totp)
     };
-    if app.require_2fa && count < 2 {
+    if (app.require_2fa || role.0 == crate::auth::OPERATOR.0) && count < 2 {
         return Err(Error::Status(StatusCode::CONFLICT, "Poslední způsob ověření nejde odebrat. Nejdřív přidejte jiný."));
     }
     match &body.passkey {

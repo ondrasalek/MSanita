@@ -49,7 +49,12 @@ export function LoginForm({ title, hint, api, onDone }: { title: string; hint?: 
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const next = (r: Next) => ('next' in r ? setStep(r.next) : onDone(r));
-  const byPassword = useSubmit(async () => next(await api<Next>('login', { login: login.trim(), password })));
+  const byPassword = useSubmit(async () => {
+    // jan@firma: podle kódu za zavináčem server vybere firmu.
+    const name = login.trim();
+    const code = name.includes('@') ? name.slice(name.lastIndexOf('@') + 1) : '';
+    await next(await api<Next>(`login${code && `?firma=${encodeURIComponent(code)}`}`, { login: name, password }));
+  });
   const byKey = useSubmit(async () => next(await passkeyLogin(api)));
   const byCode = useSubmit(async () => {
     try {

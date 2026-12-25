@@ -13,6 +13,7 @@ Provozovatel je správcem údajů a před ostrým provozem musí splnit body ozn
 | Protokol | Kdo a kdy si zobrazil den s převozy, komu se převoz stáhl do zařízení, kdo co změnil, přihlášení i neúspěšná, s IP adresou. I vyhledání pacienta, archiv a export. V detailu převozu je historie jednoho pacienta |
 | Přihlášení | Náhodný token, v databázi jen jeho hash. Cookie HttpOnly, Secure, SameSite=Strict, oddělená pro řidiče a dispečink. Dispečink 12 hodin, řidič 30 dní |
 | Oprávnění | Každý požadavek ověřuje roli na serveru. Řidič zapisuje jen do vlastní směny a k převozům, které měl přidělené |
+| Oddělení firem | Každá firma má vlastní schéma v databázi a vlastní připojení. Provozovatel v panelu vidí jen počty a účty dispečerů, ne pacienty. Jeho zásahy jsou v protokolu firmy |
 | Vstupy | SQL jen s parametry, omezení i v databázi, tělo požadavku do 2 MB |
 | Prohlížeč | Content-Security-Policy bez cizích zdrojů, HSTS, zákaz vložení do rámu |
 | Volání ven | Server volá jen známé push služby (ochrana proti SSRF). Žádná analytika, mapa i písma jsou z vlastního serveru |
@@ -53,6 +54,8 @@ Třetím stranám jde jen toto:
 - **Zvolená navigace:** souřadnice cíle, a to až po klepnutí na Navigovat. U převozu z domova jde o polohu bydliště.
 
 ## Co zbývá provozovateli
+
+Při víc firmách je každá firma správcem svých údajů a provozovatel jejich zpracovatelem: s každou musí mít smlouvu podle čl. 28. Kdo spravuje server nebo databázi, technicky vidí data všech, a obnovou hesla dispečera se provozovatel může do firmy dostat (firma to uvidí v protokolu). Lhůty `KEEP_*_DAYS` a zálohy jsou společné pro všechny firmy.
 
 1. **Právní základ a záznamy o činnostech** (čl. 6, 9 a 30).
 2. **Posouzení vlivu, DPIA** (čl. 35) a posouzení, zda je nutný pověřenec: jde o zdravotní údaje a sledování polohy.

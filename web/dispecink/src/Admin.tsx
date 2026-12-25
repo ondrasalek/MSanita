@@ -103,6 +103,7 @@ function UserForm({ item, data, onClose, onSaved }: FormProps<User>) {
           </select>
         </Label>
         <Label text="Přihlašovací jméno"><input className="field" required autoComplete="off" autoCapitalize="none" value={u.login} onChange={(e) => setU({ ...u, login: e.target.value })} /></Label>
+        {data.company.code && <p className="text-sm text-dim">Přihlašuje se jako <strong className="text-ink">{u.login || 'jméno'}@{data.company.code}</strong>.</p>}
         <Label text={item.id ? 'Nové heslo (prázdné = beze změny, jinak odhlásí všechna zařízení)' : 'Heslo (alespoň 12 znaků)'}>
           <input className="field" type="password" autoComplete="new-password" minLength={12} required={!item.id} value={u.password} onChange={(e) => setU({ ...u, password: e.target.value })} />
         </Label>

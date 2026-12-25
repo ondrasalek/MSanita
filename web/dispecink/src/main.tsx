@@ -20,6 +20,8 @@ export interface User { id: string; login: string; name: string; role: 'ridic' |
 type Live = Shift & { pos_at: string | null; lat: number | null; lon: number | null; speed: number | null };
 export interface Overview {
   me: { id: string; name: string };
+  /** Prázdný kód má původní firma, její účty se přihlašují bez přípony. */
+  company: { code: string; name: string };
   vehicles: Vehicle[];
   users: User[];
   places: Place[];
@@ -111,7 +113,7 @@ function App() {
   return (
     <div className="flex h-full flex-col bg-ink lg:flex-row">
       <aside className="no-print flex shrink-0 items-center gap-2 overflow-x-auto p-3 text-white lg:w-60 lg:flex-col lg:items-stretch lg:p-4">
-        <span className="flex items-center gap-3 px-1 text-xl font-bold tracking-tight lg:mb-6 lg:px-2"><Logo size={38} /> <span className="max-sm:sr-only">MSANITA</span></span>
+        <span className="flex items-center gap-3 px-1 text-xl font-bold tracking-tight lg:mb-6 lg:px-2"><Logo size={38} /> <span className="max-sm:sr-only">MSANITA{overview.company.code && <span className="block text-sm font-medium text-slate-300">{overview.company.name}</span>}</span></span>
         <nav className="flex gap-1 lg:flex-col" aria-label="Hlavní">
           {(Object.keys(PAGES) as Page[]).map((p) => {
             const [name, Icon] = PAGES[p];

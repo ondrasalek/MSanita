@@ -10,7 +10,7 @@ export class ApiError extends Error {
 }
 
 /** Výpadek spojení vyhodí TypeError nebo TimeoutError, odpověď serveru s chybou ApiError. */
-export const client = (app: 'ridic' | 'dispecink') =>
+export const client = (app: 'ridic' | 'dispecink' | 'spravce') =>
   async function api<T = void>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
     const response = await fetch(`/api/${app}/${path}`, {
       method,

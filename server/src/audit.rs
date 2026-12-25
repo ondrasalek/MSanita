@@ -88,7 +88,7 @@ pub async fn list(Dispatcher(me): Dispatcher, State(app): State<AppState>, Query
           select day from audit where transport_id = $3 and day is not null union select day from transports where id = $3
           union select (s.started_at at time zone 'Europe/Prague')::date from events e join shifts s on s.id = e.shift_id where e.transport_id = $3)
         select coalesce(json_agg(r order by r.id desc), '[]') from (
-          select a.id, a.at, u.name as user_name, a.action, a.detail, a.day, a.ip, t.patient,
+          select a.id, a.at, coalesce(u.name, case when a.action like 'Provozovatel:%' then 'Provozovatel' end) as user_name, a.action, a.detail, a.day, a.ip, t.patient,
             to_char(t.day, 'FMDD. FMMM. ') || to_char(t.pickup, 'HH24:MI') as transport
           from audit a left join users u on u.id = a.user_id left join transports t on t.id = a.transport_id
           where ($1::text is null or (a.at at time zone 'Europe/Prague')::date = $1::text::date)

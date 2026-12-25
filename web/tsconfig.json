@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "vite-plugin-pwa/react", "node"]
   },
-  "include": ["shared", "ridic", "dispecink", "e2e", "*.ts"]
+  "include": ["shared", "ridic", "dispecink", "sprava", "e2e", "*.ts"]
 }
