@@ -254,6 +254,38 @@ async fn in_company(app: &App, me: &User, action: &str, detail: &str) -> Result<
 }
 
 #[derive(Deserialize)]
+pub struct NewDispatcher {
+    code: String,
+    login: String,
+    name: String,
+    password: String,
+}
+
+/// Další dispečer firmy. Existující účet nepřepíše, na to je `restore`.
+pub async fn add_dispatcher(Operator(me): Operator, State(app): State<AppState>, Extension(all): Extension<Arc<Companies>>, Json(d): Json<NewDispatcher>) -> Res<StatusCode> {
+    let (login, name) = (d.login.trim(), d.name.trim());
+    if name.is_empty() || login.is_empty() || login.contains('@') {
+        return Err(Error::Status(StatusCode::BAD_REQUEST, "Vyplňte jméno a přihlašovací jméno bez zavináče."));
+    }
+    strong(&d.password)?;
+    let company = all.get(&d.code).ok_or(UNAVAILABLE)?;
+    let added = sqlx::query("insert into users (login, name, role, password_hash) values ($1, $2, 'dispecink', $3) on conflict (login) do nothing")
+        .bind(login)
+        .bind(name)
+        .bind(auth::hash(&d.password))
+        .execute(&company.app.db)
+        .await?;
+    if added.rows_affected() == 0 {
+        return Err(Error::Status(StatusCode::CONFLICT, "Toto přihlašovací jméno už ve firmě někdo má."));
+    }
+    in_company(&company.app, &me, "Provozovatel: nový dispečer", name).await?;
+    let company_name = company.app.company.read().unwrap().0.clone();
+    audit::write(&app.db, &me, "Nový dispečer", About { detail: &format!("{company_name}: {name}"), ..About::default() }).await?;
+    company.app.changed(To::Dispatch, "all");
+    Ok(StatusCode::CREATED)
+}
+
+#[derive(Deserialize)]
 pub struct Access {
     code: String,
     user: Uuid,

@@ -101,6 +101,13 @@ function EditCompany({ company, onClose, onSaved }: { company: Company; onClose:
   const [restoring, setRestoring] = useState<Dispatcher | null>(null);
   const [password, setPassword] = useState('');
   const [done, setDone] = useState('');
+  const [added, setAdded] = useState<{ name: string; login: string; password: string } | null>(null);
+  const add = useSubmit(async () => {
+    await api('companies/dispatchers', { code: company.code, ...added! });
+    setDone(`Hotovo. ${added!.name} se přihlásí jako ${added!.login.trim()}${company.code && `@${company.code}`}.`);
+    setAdded(null);
+    await onSaved();
+  });
   const save = useSubmit(async () => {
     await api('companies/update', { code: company.code, name, active });
     await onSaved();
@@ -123,16 +130,28 @@ function EditCompany({ company, onClose, onSaved }: { company: Company; onClose:
         <button className="btn-brand" disabled={save.busy}>Uložit</button>
       </form>
       <section className="mt-6 space-y-3 border-t border-line pt-4">
-        <h3 className="text-lg font-bold">Dispečeři</h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-bold">Dispečeři</h3>
+          <button className="btn-plain" onClick={() => { setAdded({ name: '', login: '', password: '' }); setRestoring(null); setDone(''); }}><Plus size={20} /> Přidat dispečera</button>
+        </div>
         <ul className="divide-y divide-line">
           {company.dispatchers.map((d) => (
             <li key={d.id} className="flex items-center gap-3 py-2">
               <span className="flex-1"><strong>{d.name}</strong><span className="block text-sm text-dim">{loginOf(company, d)}{d.active ? '' : ', vypnutý'}{d.second ? '' : ', bez druhého ověření'}</span></span>
-              <button className="btn-plain" onClick={() => { setRestoring(d); setDone(''); }}>Obnovit přístup</button>
+              <button className="btn-plain" onClick={() => { setRestoring(d); setAdded(null); setDone(''); }}>Obnovit přístup</button>
             </li>
           ))}
         </ul>
         {done && <p role="status" className="rounded-2xl bg-green-100 px-4 py-3 text-green-950">{done}</p>}
+        {added && (
+          <form className="space-y-3" onSubmit={add.submit}>
+            <Label text="Jméno a příjmení"><input className="field" required value={added.name} onChange={(e) => setAdded({ ...added, name: e.target.value })} /></Label>
+            <Label text="Přihlašovací jméno"><input className="field" required autoCapitalize="none" autoComplete="off" pattern="[^@]+" title="Bez zavináče" value={added.login} onChange={(e) => setAdded({ ...added, login: e.target.value })} /></Label>
+            <Label text="Počáteční heslo (alespoň 12 znaků)"><input className="field" type="password" required minLength={12} autoComplete="new-password" value={added.password} onChange={(e) => setAdded({ ...added, password: e.target.value })} /></Label>
+            <ErrorBox text={add.error} />
+            <button className="btn-brand" disabled={add.busy}>Vytvořit dispečera</button>
+          </form>
+        )}
         {restoring && (
           <form className="space-y-3" onSubmit={restore.submit}>
             <p>Zruší druhé ověření, odhlásí všechna zařízení a nastaví nové heslo pro <strong>{loginOf(company, restoring)}</strong>. Firma to uvidí ve svém protokolu.</p>

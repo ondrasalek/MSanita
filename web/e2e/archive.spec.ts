@@ -130,7 +130,8 @@ test('nové oznámení zazvoní, staré po otevření ne', async ({ browser }) =
   };
   const bell = tablet.getByTestId('unread');
   await send('První');
-  await expect(bell).toBeVisible();
+  // Nepřečtená mohou být i z předchozích testů, proto přesný počet.
+  await expect(bell).toHaveText(server.sql("select count(*) from notifications n join users u on u.id = n.user_id where u.login = 'jan' and n.read_at is null"));
   await tablet.reload();
   await expect(bell).toBeVisible();
   await tablet.locator('header').click({ position: { x: 600, y: 5 } }); // první dotyk povolí zvuk

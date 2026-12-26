@@ -12,13 +12,15 @@ export function Admin({ data, onSaved }: { data: Overview; onSaved: () => void }
   const close = () => setEdit(null);
   const props = { data, onClose: close, onSaved };
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       <List title="Vozidla" onAdd={() => setEdit({ kind: 'vehicle', item: { active: true } })}>
         {data.vehicles.map((v) => <Row key={v.id} name={v.plate} detail={v.name} off={!v.active} onEdit={() => setEdit({ kind: 'vehicle', item: v })} />)}
       </List>
-      <List title="Uživatelé" onAdd={() => setEdit({ kind: 'user', item: { active: true, role: 'ridic' } })}>
-        {data.users.map((u) => <Row key={u.id} name={u.name} detail={`${u.role === 'ridic' ? 'řidič' : 'dispečer'}, ${u.login}${u.devices ? `, zařízení: ${u.devices}` : ''}`} off={!u.active} onEdit={() => setEdit({ kind: 'user', item: u })} />)}
-      </List>
+      {([['Řidiči', 'ridic'], ['Dispečeři', 'dispecink']] as const).map(([title, role]) => (
+        <List key={role} title={title} onAdd={() => setEdit({ kind: 'user', item: { active: true, role } })}>
+          {data.users.filter((u) => u.role === role).map((u) => <Row key={u.id} name={u.name} detail={`${u.login}${u.devices ? `, zařízení: ${u.devices}` : ''}`} off={!u.active} onEdit={() => setEdit({ kind: 'user', item: u })} />)}
+        </List>
+      ))}
       <List title="Místa" onAdd={() => setEdit({ kind: 'place', item: {} })}>
         {data.places.map((p) => <Row key={p.id} name={p.name} detail={p.address} onEdit={() => setEdit({ kind: 'place', item: p })} />)}
       </List>
@@ -33,7 +35,7 @@ const List = ({ title, onAdd, children }: { title: string; onAdd: () => void; ch
   <section className="card">
     <div className="mb-2 flex items-center justify-between">
       <h2 className="text-lg font-bold">{title}</h2>
-      <button className="btn-plain" onClick={onAdd}>Přidat</button>
+      <button className="btn-plain" aria-label={`Přidat: ${title}`} onClick={onAdd}>Přidat</button>
     </div>
     <ul className="divide-y divide-line">{children}</ul>
   </section>

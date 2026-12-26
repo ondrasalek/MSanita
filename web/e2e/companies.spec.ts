@@ -125,6 +125,35 @@ test('provozovatel založí firmu a ta nevidí nic z první', async ({ browser, 
   await form.getByLabel('Nové heslo').fill(`${PASSWORD}-nove`);
   await form.getByRole('button', { name: 'Nastavit nové heslo' }).click();
   await expect(form.getByRole('status')).toContainText('Hotovo');
+
+  // Dalšího dispečera přidá provozovatel i dispečer firmy, existující účet tím přepsat nejde.
+  const add = async (login: string) => {
+    await form.getByRole('button', { name: 'Přidat dispečera' }).click();
+    await form.getByLabel('Jméno a příjmení').fill('Beta Druhá');
+    await form.getByLabel('Přihlašovací jméno').fill(login);
+    await form.getByLabel('Počáteční heslo').fill(PASSWORD);
+    await form.getByRole('button', { name: 'Vytvořit dispečera' }).click();
+  };
+  await add('dispecer');
+  await expect(form.getByText('Toto přihlašovací jméno už ve firmě někdo má.')).toBeVisible();
+  await add('druha');
+  await expect(form.getByRole('status')).toContainText('druha@beta');
+  await shot(page, 'sprava-dispecer');
+  expect((await a.post('spravce/companies/dispatchers', { data: { code: 'beta', login: 'x', name: 'X', password: PASSWORD } })).status()).toBe(401);
+  const second = await browser.newPage();
+  await second.goto(`${server.url}/dispecink/`);
+  await second.getByLabel('Přihlašovací jméno').fill('druha@beta');
+  await second.getByLabel('Heslo').fill(PASSWORD);
+  await second.getByRole('button', { name: 'Přihlásit' }).click();
+  await second.getByRole('button', { name: 'Správa' }).click();
+  await second.getByRole('button', { name: 'Přidat: Dispečeři' }).click();
+  await second.getByLabel('Jméno a příjmení').fill('Beta Třetí');
+  await second.getByLabel('Přihlašovací jméno').fill('treti');
+  await second.getByLabel('Heslo').fill(PASSWORD);
+  await second.getByRole('button', { name: 'Uložit' }).click();
+  await expect(second.getByRole('dialog')).toBeHidden();
+  await shot(second, 'dispecink-sprava');
+  expect(inB("select role from users where login = 'treti'")).toContain('dispecink');
   await server.stop();
   await server.start();
   expect((await login(b, 'dispecer@beta', PASSWORD)).status()).toBe(401);

@@ -42,6 +42,7 @@ pub fn operator(app: AppState) -> Router {
         .merge(account(auth::OPERATOR))
         .route("/companies", get(companies::list).post(companies::create))
         .route("/companies/update", post(companies::update))
+        .route("/companies/dispatchers", post(companies::add_dispatcher))
         .route("/companies/access", post(companies::restore));
     Router::new().nest("/api/spravce", spravce).with_state(app)
 }
